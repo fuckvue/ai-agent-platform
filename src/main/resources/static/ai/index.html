@@ -339,10 +339,11 @@
 <div class="main">
     <div class="topbar">
         <div class="title"><span id="titleText">智能助手</span>
-            <select id="domainSel" style="margin-left:10px;font-family:inherit;font-size:12px;padding:3px 8px;
+            <select id="domainSel" disabled title="领域由服务启动配置决定" style="margin-left:10px;font-family:inherit;font-size:12px;padding:3px 8px;
                 border:1px solid var(--border);border-radius:8px;background:#fff;color:#3c4a44;outline:none">
                 <option value="ota">🚗 车载 OTA 运维</option>
                 <option value="trip">🧳 旅游助手</option>
+                <option value="travel">旅游语料</option>
                 <option value="doc">📄 文档知识库</option>
             </select>
         </div>
@@ -352,6 +353,7 @@
             <a href="/ai/tools" target="_blank">工具清单</a>
             <a href="/ai/stats.html" target="_blank">调用统计</a>
             <a href="/ai/health" target="_blank">健康检查</a>
+            <select id="tenantSel" aria-label="租户" disabled><option>租户</option></select>
             <a href="#" id="loginLink">登录</a>
             <a href="#" id="clearBtn">清空会话</a>
         </div>
@@ -424,7 +426,8 @@
                 background:#16a34a;color:#fff;font-size:14px;cursor:pointer">进入</button>
         <p id="gateMsg" style="color:#b42318;font-size:12px;height:16px;margin:8px 0 0"></p>
     </div>
-</div><script>
+</div><script src="/ai/tenant.js"></script>
+<script>
     (function () {
         function init() {
         const gate = document.getElementById('gate');
@@ -462,11 +465,13 @@
     })();
     // 页面在 8060 上运行，攻略详情在 80 端口的站点上
     const SITE_BASE = 'http://127.0.0.1:80';
-    // 会话 ID 持久化到 localStorage：刷新页面还是同一个会话
-let sessionId = localStorage.getItem('ai_sid');
+    aiTenant.mount(document.getElementById('tenantSel'));
+    const sessionStorageKey = aiTenant.current() === 'default' ? 'ai_sid' : 'ai_sid:' + aiTenant.current();
+    // 会话 ID 按租户保存，刷新后恢复。
+let sessionId = localStorage.getItem(sessionStorageKey);
 if (!sessionId) {
     sessionId = 'web-' + Math.random().toString(36).slice(2, 10);
-    localStorage.setItem('ai_sid', sessionId);
+    localStorage.setItem(sessionStorageKey, sessionId);
 }
     const input = document.getElementById('input');
     const sendBtn = document.getElementById('send');
@@ -474,7 +479,7 @@ if (!sessionId) {
     const chat = document.getElementById('chat');
 
     /* ---------------- 健康检查 ---------------- */
-    fetch('/ai/health').then(r => r.json()).then(res => {
+    aiTenant.request('/ai/health').then(r => r.json()).then(res => {
         const d = res.data || {};
         const llm = d.llmConfigured
             ? `<span class="pill on">已接入大模型</span>`
@@ -501,7 +506,7 @@ if (!sessionId) {
 
     document.getElementById('clearBtn').addEventListener('click', async (e) => {
         e.preventDefault();
-        await fetch('/ai/session/clear?sessionId=' + encodeURIComponent(sessionId), {method: 'POST'});
+        await aiTenant.request('/ai/session/clear?sessionId=' + encodeURIComponent(sessionId), {method: 'POST'});
         messages.innerHTML = '';
         addBot('会话已清空，可以重新开始问了。');
     });
@@ -726,30 +731,19 @@ if (!sessionId) {
         const sel = document.getElementById('domainSel');
         if (!sel) return;
         try {
-            const res = await fetch('/ai/domain').then(r => r.json());
+            const res = await aiTenant.request('/ai/domain').then(r => r.json());
             const cur = (res && res.data && res.data.current) || 'ota';
             sel.value = cur;
             renderChips(cur);
             applyDomain(cur);
             checkLogin(cur);
         } catch (e) { /* 忽略 */ }
-        sel.onchange = async () => {
-            const v = sel.value;
-            try {
-                const r = await fetch('/ai/domain?value=' + encodeURIComponent(v), { method: 'POST' }).then(x => x.json());
-                if (r.code === 401) { return; }   // 未登录演示站，交给访问码门禁处理
-                if (r.code !== 200) { alert('切换失败：' + r.msg); return; }
-                location.reload();
-            } catch (e) {
-                alert('切换失败：' + e.message);
-            }
-        };
     }
 
     /* ---------------- 游记卡片 ---------------- */
     async function loadTravels() {
         try {
-            const sc = await fetch('/ai/trip/scope').then(r => r.json());
+            const sc = await aiTenant.request('/ai/trip/scope').then(r => r.json());
             const title = document.getElementById('tvTitle');
             if (title && sc && sc.data) {
                 title.textContent = (sc.data.scope === 'mine') ? '我的游记' : '游记列表';
@@ -757,7 +751,7 @@ if (!sessionId) {
         } catch (e) { /* 忽略 */ }
         const box = document.getElementById('tvList');
         try {
-            const res = await fetch('/ai/trip/travels?limit=8').then(r => r.json());
+            const res = await aiTenant.request('/ai/trip/travels?limit=8').then(r => r.json());
             const list = (res && res.data) || [];
             document.getElementById('tvCount').textContent = list.length ? list.length + ' 篇' : '';
             box.innerHTML = '';
@@ -813,7 +807,7 @@ if (!sessionId) {
         const wrap = document.getElementById('appr');
         const box = document.getElementById('apprList');
         try {
-            const res = await fetch('/ai/approvals').then(r => r.json());
+            const res = await aiTenant.request('/ai/approvals').then(r => r.json());
             const list = (res && res.data) || [];
             document.getElementById('apprCount').textContent = list.length;
             wrap.classList.toggle('on', list.length > 0);
@@ -828,9 +822,13 @@ if (!sessionId) {
                 el.className = 'appr-item';
                 el.innerHTML = `<div class="t">${TOOL_NAMES[a.tool] || a.tool}</div>`
                     + `<div class="d">${escapeHtml(detail)}</div>`
-                    + `<div class="btns"><button class="ok">通过</button><button class="no">拒绝</button></div>`;
-                el.querySelector('.ok').onclick = () => act(a.id, 'approve', el);
-                el.querySelector('.no').onclick = () => act(a.id, 'reject', el);
+                    + (a.state === 'PENDING'
+                        ? `<div class="btns"><button class="ok">通过</button><button class="no">拒绝</button></div>`
+                        : `<div class="d">${a.state === 'EXECUTING' ? '正在执行或等待核对' : '结果未知，需核对下游'}</div>`);
+                if (a.state === 'PENDING') {
+                    el.querySelector('.ok').onclick = () => act(a.id, 'approve', el);
+                    el.querySelector('.no').onclick = () => act(a.id, 'reject', el);
+                }
                 box.appendChild(el);
             });
         } catch (e) { /* 忽略 */ }
@@ -839,8 +837,10 @@ if (!sessionId) {
     async function act(id, op, el) {
         el.querySelectorAll('button').forEach(b => b.disabled = true);
         try {
-            const r = await fetch(`/ai/approvals/${id}/${op}`, { method: 'POST' }).then(x => x.json());
-            if (op === 'approve') {
+            const r = await aiTenant.request(`/ai/approvals/${id}/${op}`, { method: 'POST' }).then(x => x.json());
+            if (!r || r.code !== 200) {
+                addBot(escapeHtml((r && r.msg) || '审批状态无法确认'), true);
+            } else if (op === 'approve') {
                 const out = r && r.data && r.data.result ? String(r.data.result) : '已通过';
                 addBot('✅ ' + escapeHtml(out.length > 260 ? out.slice(0, 260) + '…' : out), true);
             } else {
@@ -862,7 +862,7 @@ if (!sessionId) {
     async function loadSessions() {
         const box = document.getElementById('sessList');
         try {
-            const res = await fetch('/ai/sessions?limit=20').then(r => r.json());
+            const res = await aiTenant.request('/ai/sessions?limit=20').then(r => r.json());
             const list = (res && res.data) || [];
             box.innerHTML = '';
             if (!list.length) {
@@ -883,7 +883,7 @@ if (!sessionId) {
 
     async function loadHistory() {
         try {
-            const res = await fetch('/ai/session/messages?sessionId=' + encodeURIComponent(sessionId)).then(r => r.json());
+            const res = await aiTenant.request('/ai/session/messages?sessionId=' + encodeURIComponent(sessionId)).then(r => r.json());
             const list = (res && res.data) || [];
             if (!list.length) return;
             messages.innerHTML = '';
@@ -899,7 +899,7 @@ if (!sessionId) {
 
     function switchSession(sid) {
         sessionId = sid;
-        localStorage.setItem('ai_sid', sid);
+        localStorage.setItem(sessionStorageKey, sid);
         messages.innerHTML = '';
         loadHistory();
         loadSessions();
@@ -907,7 +907,7 @@ if (!sessionId) {
 
     document.getElementById('newSess').onclick = () => {
         const sid = 'web-' + Math.random().toString(36).slice(2, 10);
-        localStorage.setItem('ai_sid', sid);
+        localStorage.setItem(sessionStorageKey, sid);
         sessionId = sid;
         messages.innerHTML = '';
         addBot('新会话已创建，之前的记录还在左边列表里。');
@@ -993,7 +993,7 @@ if (!sessionId) {
             // 流式不可用（例如经过不支持 SSE 的代理）就退回一次性接口
             if (!finished) {
                 try {
-                    const resp = await fetch('/ai/chat', {
+                    const resp = await aiTenant.request('/ai/chat', {
                         method: 'POST',
                         headers: {'Content-Type': 'application/json'},
                         body: JSON.stringify({sessionId, message: text, webSearch: webSearchOn})
@@ -1016,7 +1016,7 @@ if (!sessionId) {
 
     /* 解析 POST 回来的 SSE 流（EventSource 不支持 POST，只能自己读流） */
     async function streamChat(text, handlers) {
-        const resp = await fetch('/ai/chat/stream', {
+        const resp = await aiTenant.request('/ai/chat/stream', {
             method: 'POST',
             headers: {'Content-Type': 'application/json', 'Accept': 'text/event-stream'},
             body: JSON.stringify({sessionId, message: text, webSearch: webSearchOn})

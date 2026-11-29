@@ -44,7 +44,10 @@ public class McpController {
                                         HttpServletResponse response) {
         boolean initialize = McpServer.isInitialize(body);
         String sid = sessionId;
-        if (initialize || sid == null || !sessions.isValid(sid)) {
+        if (sid != null && !sessions.isValid(sid)) {
+            return ResponseEntity.notFound().build();
+        }
+        if (initialize || sid == null) {
             sid = sessions.create();
         }
         response.setHeader("Mcp-Session-Id", sid);
@@ -73,6 +76,7 @@ public class McpController {
     /** 主动结束会话 */
     @DeleteMapping("/mcp")
     public ResponseEntity<Void> delete(@RequestHeader(value = "Mcp-Session-Id", required = false) String sessionId) {
+        if (!sessions.isValid(sessionId)) return ResponseEntity.notFound().build();
         sessions.remove(sessionId);
         return ResponseEntity.ok().build();
     }

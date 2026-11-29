@@ -89,6 +89,7 @@ public class TripUserAdminTool implements AgentTool {
             String password = args.path("password").asText("1111");
             int level = args.path("level").asInt(11);
             String r = client.adminCreateUser(phone, nickname, password, level, "深圳");
+            if (!"成功".equals(r)) return ToolOutcome.error(r);
             root.put("result", r);
             root.put("text", "成功".equals(r)
                     ? "已创建用户 " + (nickname.isEmpty() ? phone : nickname) + "（" + phone + "，level=" + level
@@ -107,6 +108,7 @@ public class TripUserAdminTool implements AgentTool {
                 return ToolOutcome.error("不能删除当前登录账号");
             }
             String r = client.adminDeleteUser(id);
+            if (!"成功".equals(r)) return ToolOutcome.error(r);
             root.put("result", r);
             root.put("text", "成功".equals(r) ? "用户 " + id + " 已删除。" : "删除失败：" + r);
             return ToolOutcome.of(root);

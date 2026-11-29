@@ -22,6 +22,12 @@ public class TenantRepository {
         this.jdbc = jdbc;
     }
 
+    public boolean isMember(String tenantId, Long userId) {
+        return userId != null && jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ai_tenant_member WHERE tenant_id=? AND user_id=?",
+                Integer.class, tenantId, userId) > 0;
+    }
+
     public boolean exists(String tenantId) {
         Integer n = jdbc.queryForObject("SELECT COUNT(*) FROM ai_tenant WHERE tenant_id = ?", Integer.class, tenantId);
         return n != null && n > 0;
@@ -43,11 +49,11 @@ public class TenantRepository {
         List<Map<String, Object>> list = jdbc.queryForList(
                 "SELECT write_enabled FROM ai_tenant WHERE tenant_id = ?", tenantId);
         if (list.isEmpty()) {
-            return true;
+            return false;
         }
         Object v = list.get(0).values().iterator().next();
         if (v == null) {
-            return true;
+            return false;
         }
         if (v instanceof Boolean) {
             return (Boolean) v;
@@ -59,7 +65,7 @@ public class TenantRepository {
         List<Map<String, Object>> list = jdbc.queryForList(
                 "SELECT max_role FROM ai_tenant WHERE tenant_id = ?", tenantId);
         if (list.isEmpty() || list.get(0).values().iterator().next() == null) {
-            return "admin";
+            return "viewer";
         }
         return String.valueOf(list.get(0).values().iterator().next());
     }

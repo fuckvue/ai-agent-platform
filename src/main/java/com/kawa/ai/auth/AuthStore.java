@@ -39,10 +39,11 @@ public class AuthStore {
                 .token(token).userId(userId).nickname(nickname).phone(phone)
                 .tripToken(tripToken).level(level).role(role)
                 .loginAt(System.currentTimeMillis()).build();
-        memory.put(token, user);
+        String reference = digest(token);
+        memory.put(reference, user);
         if (redis != null) {
             try {
-                redis.opsForValue().set(key(token), mapper.writeValueAsString(user), TTL_DAYS, TimeUnit.DAYS);
+                redis.opsForValue().set(key(reference), mapper.writeValueAsString(user), TTL_DAYS, TimeUnit.DAYS);
             } catch (Exception e) {
                 log.warn("登录会话写入 Redis 失败（仅内存可用）: {}", e.getMessage());
             }
@@ -51,37 +52,51 @@ public class AuthStore {
     }
 
     public AuthUser get(String token) {
-        if (token == null || token.isEmpty()) {
-            return null;
-        }
+        return token == null || token.isEmpty() ? null : getByReference(digest(token));
+    }
+
+    /** Internal-only reference; possession of the hash does not authenticate an HTTP request. */
+    public AuthUser getByReference(String reference) {
+        if (reference == null) return null;
         if (redis != null) {
             try {
-                String json = redis.opsForValue().get(key(token));
-                if (json != null) {
-                    return mapper.readValue(json, AuthUser.class);
-                }
+                String json = redis.opsForValue().get(key(reference));
+                return json == null ? null : mapper.readValue(json, AuthUser.class);
             } catch (Exception e) {
                 log.debug("读取登录会话失败: {}", e.getMessage());
             }
         }
-        return memory.get(token);
+        AuthUser user = memory.get(reference);
+        return user != null && System.currentTimeMillis() - user.getLoginAt() < TimeUnit.DAYS.toMillis(TTL_DAYS) ? user : null;
     }
 
     public void remove(String token) {
         if (token == null || token.isEmpty()) {
             return;
         }
-        memory.remove(token);
+        String reference = digest(token);
+        memory.remove(reference);
         if (redis != null) {
             try {
-                redis.delete(key(token));
+                redis.delete(key(reference));
             } catch (Exception ignored) {
                 // 删不掉就算了，反正有 TTL
             }
         }
     }
 
-    private static String key(String token) {
-        return "ai:auth:" + token;
+    public static String digest(String value) {
+        try {
+            byte[] bytes = java.security.MessageDigest.getInstance("SHA-256").digest(value.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(64);
+            for (byte b : bytes) hex.append(Character.forDigit((b & 0xff) >>> 4, 16)).append(Character.forDigit(b & 15, 16));
+            return hex.toString();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    private static String key(String reference) {
+        return "ai:auth:v2:" + reference;
     }
 }

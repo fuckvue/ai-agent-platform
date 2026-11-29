@@ -78,6 +78,7 @@ public class TripAdminTool implements AgentTool {
                 return ToolOutcome.error("删除需要 id");
             }
             String r = client.deleteTravel(id);
+            if (!"成功".equals(r)) return ToolOutcome.error(r);
             root.put("result", r);
             root.put("text", "成功".equals(r) ? "游记 " + id + " 已删除。" : "删除失败：" + r);
             return ToolOutcome.of(root);
@@ -90,6 +91,7 @@ public class TripAdminTool implements AgentTool {
                 return ToolOutcome.error("审核需要 id 和 state（2 通过 / 3 拒绝）");
             }
             String r = client.auditTravel(id, state);
+            if (!"成功".equals(r)) return ToolOutcome.error(r);
             root.put("result", r);
             root.put("text", "成功".equals(r)
                     ? "游记 " + id + " 已" + (state == 2 ? "审核通过" : "拒绝") + "。"

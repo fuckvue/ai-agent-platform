@@ -1,0 +1,186 @@
+package com.kawa.ai;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.kawa.ai.auth.AuthStore;
+import com.kawa.ai.auth.AuthUser;
+import com.kawa.ai.governance.ApprovalExecution;
+import com.kawa.ai.governance.ApprovalStore;
+import com.kawa.ai.governance.ToolGovernor;
+import com.kawa.ai.kb.KnowledgeBaseService;
+import com.kawa.ai.tenant.TenantContext;
+import com.kawa.ai.tool.AgentTool;
+import com.kawa.ai.tool.ToolOutcome;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.mock.mockito.MockBean;
+import org.springframework.boot.test.mock.mockito.SpyBean;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+import java.util.Optional;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.*;
+import static org.mockito.Mockito.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
+
+@SpringBootTest(properties = {"trip.ai.domain=doc", "trip.ai.agent.session-store=db", "trip.ai.llm.enabled=false"})
+@AutoConfigureMockMvc
+class TenantApprovalIntegrationTest {
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired ApprovalStore approvals;
+    @Autowired KnowledgeBaseService kb;
+    @Autowired ObjectMapper mapper;
+    @MockBean AuthStore users;
+    @SpyBean ToolGovernor governor;
+    private static final String A = "p0-alpha", B = "p0-beta";
+
+    @BeforeEach void setUp() {
+        for (String tenant : new String[]{A, B}) {
+            if (jdbc.queryForObject("SELECT COUNT(*) FROM ai_tenant WHERE tenant_id=?", Integer.class, tenant) == 0) {
+                jdbc.update("INSERT INTO ai_tenant(tenant_id,name,max_role,write_enabled) VALUES(?,?,'admin',TRUE)", tenant, tenant);
+            }
+        }
+        register(A, 101);
+        register(A, 102);
+        register(B, 201);
+        AgentTool tool = mock(AgentTool.class);
+        when(tool.writeOperation()).thenReturn(true);
+        when(tool.requiredRole()).thenReturn("operator");
+        doReturn(Optional.of(tool)).when(governor).findToolForApproval("write_test");
+    }
+
+    @AfterEach void clearContext() { TenantContext.clear(); }
+
+    private void register(String tenant, long id) {
+        if (jdbc.queryForObject("SELECT COUNT(*) FROM ai_tenant_member WHERE tenant_id=? AND user_id=?", Integer.class, tenant, id) == 0) {
+            jdbc.update("INSERT INTO ai_tenant_member(tenant_id,user_id) VALUES(?,?)", tenant, id);
+        }
+        AuthUser user = AuthUser.builder().userId(id).role("admin").token("u" + id).build();
+        when(users.get(user.getToken())).thenReturn(user);
+        when(users.getByReference(AuthStore.digest(user.getToken()))).thenReturn(user);
+    }
+
+    @Test void privateDocumentsAreScopedAcrossHttpSearchToolsAndMcp() throws Exception {
+        long a = addDocument(A, "alphaquartz", "Confidential alphaquartz research record for tenant alpha");
+        long b = addDocument(B, "betagarnet", "Confidential betagarnet research record for tenant beta");
+        mvc.perform(get("/ai/kb/list").header("X-Tenant-Id", A)).andExpect(status().isForbidden());
+        mvc.perform(as(get("/ai/kb/list"), B, 101)).andExpect(status().isForbidden());
+        mvc.perform(as(get("/ai/kb/list"), A, 101)).andExpect(jsonPath("$.data[0].id").value((int) a))
+                .andExpect(jsonPath("$.data.length()").value(1));
+        jdbc.update("INSERT INTO ai_kb_image(doc_id,name,page_no,size_bytes) VALUES(?,?,?,?)", a, "sample.png", 1, 7);
+        long image = jdbc.queryForObject("SELECT id FROM ai_kb_image WHERE doc_id=?", Long.class, a);
+        mvc.perform(as(get("/ai/kb/images/{id}", a), A, 101)).andExpect(jsonPath("$.data.length()").value(1));
+        mvc.perform(as(get("/ai/kb/images/{id}", a), B, 201)).andExpect(jsonPath("$.data.length()").value(0));
+        mvc.perform(as(get("/ai/kb/image/{id}", image), B, 201)).andExpect(status().isNotFound());
+        mvc.perform(as(delete("/ai/kb/delete/{id}", a), B, 201)).andExpect(jsonPath("$.data").value(false));
+        mvc.perform(as(get("/ai/rag/search").param("q", "alphaquartz"), A, 101))
+                .andExpect(jsonPath("$.data.hits[0].docId").value("kb:" + a));
+        String foreignHits = mvc.perform(as(get("/ai/rag/search").param("q", "alphaquartz betagarnet"), B, 201))
+                .andExpect(jsonPath("$.data.hits[0].docId").value("kb:" + b)).andReturn().getResponse().getContentAsString();
+        assertFalse(foreignHits.contains("\"kb:" + a + "\""));
+        mvc.perform(post("/ai/chat/stream").header("X-Tenant-Id", A).contentType("application/json")
+                .content("{\"message\":\"alphaquartz\"}")).andExpect(status().isForbidden());
+        MvcResult streamed = mvc.perform(as(post("/ai/chat/stream").contentType("application/json")
+                .content("{\"sessionId\":\"p0-stream-beta\",\"message\":\"betagarnet\"}"), B, 201))
+                .andExpect(request().asyncStarted()).andReturn();
+        String events = mvc.perform(asyncDispatch(streamed)).andReturn().getResponse().getContentAsString();
+        assertTrue(events.contains("/ai/?kb=" + b), events);
+        assertFalse(events.contains("alphaquartz"), events);
+        assertFalse(mcp(B, 201, "resources/list", "{}").toString().contains("kb://doc/" + a + "\""));
+        assertEquals(-32602, mcp(B, 201, "resources/read", "{\"uri\":\"kb://doc/" + a + "\"}").at("/error/code").asInt());
+        assertTrue(mcp(A, 101, "resources/read", "{\"uri\":\"kb://doc/" + a + "\"}").toString().contains("alphaquartz"));
+        assertFalse(mcp(B, 201, "tools/call", "{\"name\":\"read_document\",\"arguments\":{\"docId\":" + a + "}}")
+                .at("/result/content/0/text").asText().contains("alphaquartz"));
+        String init = rpc("initialize", "{}");
+        mvc.perform(as(post("/mcp").contentType("application/json").content(init), A, 201)).andExpect(status().isForbidden());
+        MvcResult session = mvc.perform(as(post("/mcp").contentType("application/json").content(init), A, 101)).andReturn();
+        mvc.perform(as(post("/mcp").header("Mcp-Session-Id", session.getResponse().getHeader("Mcp-Session-Id"))
+                .contentType("application/json").content(rpc("resources/list", "{}")), B, 201)).andExpect(status().isNotFound());
+        mvc.perform(as(delete("/ai/kb/delete/{id}", a), A, 101)).andExpect(jsonPath("$.data").value(true));
+        mvc.perform(as(get("/ai/rag/search").param("q", "alphaquartz"), A, 101)).andExpect(jsonPath("$.data.total").value(0));
+    }
+
+    @Test void twoAdministratorsOnlySendOneWriteAndRetryReturnsRecordedResult() throws Exception {
+        String id = approval("success", "{\"x\":1,\"y\":2}");
+        assertEquals(id, approval("success", "{\"y\":2,\"x\":1}"));
+        AtomicInteger writes = new AtomicInteger();
+        CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1);
+        doAnswer(call -> {
+            assertEquals(id, ApprovalExecution.key());
+            writes.incrementAndGet();
+            started.countDown();
+            if (!release.await(10, TimeUnit.SECONDS)) throw new IllegalStateException("test timed out");
+            return ToolOutcome.of(mapper.createObjectNode().put("text", "stored"));
+        }).when(governor).executeDirect(eq("write_test"), any());
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<JsonNode> winner = pool.submit(() -> approve(A, 101, id));
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            assertEquals("EXECUTING", approve(A, 102, id).at("/data/state").asText());
+            assertEquals(404, approve(B, 201, id).path("code").asInt());
+            release.countDown();
+            assertEquals("SUCCEEDED", winner.get(10, TimeUnit.SECONDS).at("/data/state").asText());
+            assertEquals("stored", mapper.readTree(approve(A, 102, id).at("/data/result").asText()).path("text").asText());
+            assertEquals(1, writes.get());
+        } finally {
+            release.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test void uncertainWriteCannotBeReplayedOrRejectedAfterClaim() throws Exception {
+        String id = approval("uncertain", "{}");
+        doReturn(ToolOutcome.error("downstream timed out")).when(governor).executeDirect(eq("write_test"), any());
+        assertEquals("UNKNOWN", approve(A, 101, id).at("/data/state").asText());
+        assertEquals("UNKNOWN", approve(A, 102, id).at("/data/state").asText());
+        assertEquals(id, approval("uncertain", "{}"));
+        mvc.perform(as(post("/ai/approvals/{id}/reject", id), A, 102)).andExpect(jsonPath("$.code").value(409));
+        verify(governor, times(1)).executeDirect(eq("write_test"), any());
+    }
+
+    private long addDocument(String tenant, String name, String text) {
+        TenantContext.set(tenant);
+        try { return ((Number) kb.importText(name, text, null).get("id")).longValue(); }
+        finally { TenantContext.clear(); }
+    }
+
+    private String approval(String session, String args) {
+        TenantContext.set(A);
+        try { return approvals.create(session, "write_test", args, "admin", 101L, AuthStore.digest("u101")).getId(); }
+        finally { TenantContext.clear(); }
+    }
+
+    private JsonNode approve(String tenant, int user, String id) throws Exception {
+        return json(mvc.perform(as(post("/ai/approvals/{id}/approve", id), tenant, user)).andReturn());
+    }
+
+    private JsonNode mcp(String tenant, int user, String method, String params) throws Exception {
+        return json(mvc.perform(as(post("/mcp").contentType("application/json").content(rpc(method, params)), tenant, user)).andReturn());
+    }
+
+    private static String rpc(String method, String params) {
+        return "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"" + method + "\",\"params\":" + params + "}";
+    }
+
+    private JsonNode json(MvcResult result) throws Exception { return mapper.readTree(result.getResponse().getContentAsByteArray()); }
+
+    private static MockHttpServletRequestBuilder as(MockHttpServletRequestBuilder request, String tenant, int user) {
+        return request.header("X-Tenant-Id", tenant).header("X-Auth-Token", "u" + user);
+    }
+}

@@ -69,7 +69,6 @@ public class ToolGovernor {
     private final AiProperties props;
     private final com.kawa.ai.tenant.TenantPolicy tenantPolicy;
     private final ToolMetrics metrics;
-    private final ContentModerationService moderation;
     private final ExecutorService pool = Executors.newCachedThreadPool(r -> {
         Thread t = new Thread(r, "tool-exec");
         t.setDaemon(true);
@@ -78,15 +77,13 @@ public class ToolGovernor {
     private final Map<String, CacheEntry> cache = new ConcurrentHashMap<>();
 
     public ToolGovernor(ToolRegistry registry, ToolPolicy policy, ApprovalStore approvals, AiProperties props,
-                        com.kawa.ai.tenant.TenantPolicy tenantPolicy, ToolMetrics metrics,
-                        ContentModerationService moderation) {
+                        com.kawa.ai.tenant.TenantPolicy tenantPolicy, ToolMetrics metrics) {
         this.registry = registry;
         this.policy = policy;
         this.approvals = approvals;
         this.props = props;
         this.tenantPolicy = tenantPolicy;
         this.metrics = metrics;
-        this.moderation = moderation;
     }
 
     public Result invoke(String name, JsonNode args, String role, String sessionId) {
@@ -110,41 +107,30 @@ public class ToolGovernor {
         }
 
         String argsText = args == null ? "{}" : args.toString();
+        com.kawa.ai.auth.AuthUser actor = com.kawa.ai.auth.AuthContext.get();
+        String cacheKey = java.util.Arrays.asList(tenant, actor == null ? null : actor.getUserId(), sessionId, name, argsText).stream()
+                .map(String::valueOf).map(value -> value.length() + ":" + value).collect(java.util.stream.Collectors.joining());
 
-        // 2) 审批
-        if (policy.needsApproval(tool, role)) {
-            // 2.1) 智能体自动审核：内容安全通过就免人工审批
-            if (props.getGovernance().isAutoApprove()) {
-                String content = extractText(args);
-                ContentModerationService.Verdict verdict = moderation.moderate(content);
-                if (!verdict.allowed) {
-                    log.info("自动审核拒绝 {}: {}（{}）", name, verdict.reason, verdict.category);
-                    return Result.denied("内容未通过自动审核：" + verdict.reason
-                            + "。请修改后重试，或联系管理员人工审核。");
-                }
-                log.info("自动审核通过（{}），直接执行: {} {}", verdict.source, name, argsText);
-                ToolOutcome auto = executeWithTimeout(tool, args, name);
-                metrics.record(name, !auto.isError(), 0, auto.isError() ? auto.getText() : null);
-                return Result.ok(auto);
+        // Every Agent write requires an explicit, durable approval, including admin requests.
+        if (tool.writeOperation()) {
+            if (actor == null || actor.getUserId() == null || actor.getToken() == null || props.getDemo().isEnabled()
+                    || policy.level(role) < policy.level(tool.requiredRole())) {
+                return Result.denied("写操作需要以有权限的用户身份登录");
             }
-
-            if (approvals.isApproved(sessionId, name, argsText)) {
-                String cached = approvals.approvedResult(sessionId, name, argsText);
-                log.info("审批已通过，放行: {} {}", name, argsText);
-                return Result.ok(ToolOutcome.of(textNode(name, cached)));
+            ApprovalStore.Pending p = approvals.create(sessionId, name, argsText, role, actor.getUserId(),
+                    com.kawa.ai.auth.AuthStore.digest(actor.getToken()));
+            switch (p.getState()) {
+                case SUCCEEDED: return Result.ok(ToolOutcome.of(textNode(name, p.getResult())));
+                case REJECTED: return Result.denied("此审批请求已被拒绝：" + p.getId());
+                case UNKNOWN:
+                case EXECUTING: return Result.denied("此请求执行结果尚未确认，不会重发：" + p.getId());
+                default: return Result.pending(p.getId(), "写操作需要人工审批：" + name + "（审批单 " + p.getId() + "）");
             }
-            com.kawa.ai.auth.AuthUser actor = com.kawa.ai.auth.AuthContext.get();
-            ApprovalStore.Pending p = approvals.create(sessionId, name, argsText, role,
-                    actor == null ? null : actor.getUserId(),
-                    actor == null ? null : actor.getNickname(),
-                    actor == null ? null : actor.getTripToken());
-            return Result.pending(p.getId(), "写操作需要人工审批：" + name + "（审批单 " + p.getId() + "）");
         }
 
         // 3) 幂等缓存（只读工具）
         if (!tool.writeOperation()) {
-            String key = sessionId + "|" + name + "|" + argsText;
-            CacheEntry e = cache.get(key);
+            CacheEntry e = cache.get(cacheKey);
             if (e != null && e.expireAt > System.currentTimeMillis()) {
                 return Result.ok(e.outcome);
             }
@@ -172,7 +158,7 @@ public class ToolGovernor {
 
         if (!tool.writeOperation() && !outcome.isError()) {
             long ttl = Math.max(1, props.getGovernance().getIdempotentTtlSeconds()) * 1000;
-            cache.put(sessionId + "|" + name + "|" + argsText, new CacheEntry(outcome, System.currentTimeMillis() + ttl));
+            cache.put(cacheKey, new CacheEntry(outcome, System.currentTimeMillis() + ttl));
         }
         return Result.ok(outcome);
     }
@@ -184,6 +170,7 @@ public class ToolGovernor {
 
     /** 审批通过后由 Controller 调用：直接执行，不走审批 */
     public ToolOutcome executeDirect(String name, JsonNode args) {
+        if (ApprovalExecution.key() == null) return ToolOutcome.error("缺少已领取的审批单");
         return registry.invoke(name, args);
     }
 
@@ -191,7 +178,9 @@ public class ToolGovernor {
         int timeout = Math.max(1000, props.getGovernance().getToolTimeoutMs());
         // ThreadLocal 的登录态不会自动带到线程池，这里手动传进去
         final com.kawa.ai.auth.AuthUser actor = com.kawa.ai.auth.AuthContext.get();
+        final String tenant = com.kawa.ai.tenant.TenantContext.get();
         Future<ToolOutcome> future = pool.submit(() -> {
+            com.kawa.ai.tenant.TenantContext.set(tenant);
             if (actor != null) {
                 com.kawa.ai.auth.AuthContext.set(actor);
             }
@@ -199,6 +188,7 @@ public class ToolGovernor {
                 return tool.invoke(args);
             } finally {
                 com.kawa.ai.auth.AuthContext.clear();
+                com.kawa.ai.tenant.TenantContext.clear();
             }
         });
         try {
@@ -211,30 +201,6 @@ public class ToolGovernor {
             log.warn("工具执行异常 {}: {}", name, e.getMessage());
             return ToolOutcome.error("工具执行失败: " + e.getMessage());
         }
-    }
-
-    /** 从工具参数里挑出需要审核的文本字段 */
-    private static String extractText(JsonNode args) {
-        if (args == null) {
-            return "";
-        }
-        StringBuilder sb = new StringBuilder();
-        for (String f : new String[]{"title", "summary", "comment", "text"}) {
-            JsonNode n = args.get(f);
-            if (n != null && n.isTextual()) {
-                sb.append(n.asText()).append('\n');
-            }
-        }
-        // 创建游记时正文是嵌套对象 {content: "..."}；评论工具是 content 文本
-        JsonNode inner = args.get("content");
-        if (inner != null) {
-            if (inner.isTextual()) {
-                sb.append(inner.asText()).append('\n');
-            } else if (inner.isObject() && inner.get("content") != null) {
-                sb.append(inner.get("content").asText()).append('\n');
-            }
-        }
-        return sb.toString();
     }
 
     private static com.fasterxml.jackson.databind.node.ObjectNode textNode(String name, String text) {

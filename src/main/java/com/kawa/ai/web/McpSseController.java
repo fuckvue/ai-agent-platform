@@ -2,6 +2,7 @@ package com.kawa.ai.web;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.kawa.ai.mcp.McpServer;
+import com.kawa.ai.tenant.TenantContext;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
@@ -28,7 +29,13 @@ import java.util.concurrent.ConcurrentHashMap;
 public class McpSseController {
 
     private final McpServer server;
-    private final Map<String, SseEmitter> emitters = new ConcurrentHashMap<>();
+    @lombok.Value
+    private static class Stream {
+        String owner;
+        SseEmitter emitter;
+    }
+
+    private final Map<String, Stream> emitters = new ConcurrentHashMap<>();
 
     public McpSseController(McpServer server) {
         this.server = server;
@@ -38,7 +45,7 @@ public class McpSseController {
     public SseEmitter sse() {
         String sessionId = UUID.randomUUID().toString();
         SseEmitter emitter = new SseEmitter(0L);
-        emitters.put(sessionId, emitter);
+        emitters.put(sessionId, new Stream(TenantContext.requestIdentity(), emitter));
         emitter.onCompletion(() -> emitters.remove(sessionId));
         emitter.onTimeout(() -> emitters.remove(sessionId));
         emitter.onError(e -> emitters.remove(sessionId));
@@ -54,11 +61,12 @@ public class McpSseController {
 
     @PostMapping("/message")
     public ResponseEntity<Void> message(@RequestParam String sessionId, @RequestBody JsonNode body) {
-        SseEmitter emitter = emitters.get(sessionId);
-        if (emitter == null) {
+        Stream stream = emitters.get(sessionId);
+        if (stream == null || !TenantContext.requestIdentity().equals(stream.owner)) {
             log.warn("MCP SSE 会话不存在或已断开: {}", sessionId);
             return ResponseEntity.notFound().build();
         }
+        SseEmitter emitter = stream.emitter;
         JsonNode result = server.handle(body);
         if (result != null) {
             try {

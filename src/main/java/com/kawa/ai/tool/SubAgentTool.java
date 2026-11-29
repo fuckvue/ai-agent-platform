@@ -103,6 +103,7 @@ public class SubAgentTool implements AgentTool {
         List<AgentTool> readonly = registry.all().stream()
                 .filter(t -> !t.writeOperation() && !name().equals(t.name()))
                 .collect(Collectors.toList());
+        Set<String> readNames = readonly.stream().map(AgentTool::name).collect(Collectors.toSet());
         List<com.kawa.ai.llm.LlmToolSpec> specs = readonly.stream()
                 .map(t -> new com.kawa.ai.llm.LlmToolSpec(t.name(), t.description(), t.inputSchema()))
                 .collect(Collectors.toList());
@@ -141,7 +142,9 @@ public class SubAgentTool implements AgentTool {
                 for (LlmToolCall call : c.getToolCalls()) {
                     toolCalls++;
                     usedTools.add(call.getName());
-                    ToolOutcome outcome = registry.invoke(call.getName(), call.parseArguments(Json.MAPPER));
+                    ToolOutcome outcome = readNames.contains(call.getName())
+                            ? registry.invoke(call.getName(), call.parseArguments(Json.MAPPER))
+                            : ToolOutcome.error("子 Agent 不允许调用此工具");
                     String text = truncate(outcome.getText(), TOOL_OUTPUT_LIMIT);
                     charsDigested += text.length();
                     messages.add(LlmMessage.tool(call.getId(), call.getName(), text));

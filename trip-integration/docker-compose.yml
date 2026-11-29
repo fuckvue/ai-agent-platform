@@ -209,6 +209,9 @@ services:
     environment:
       TZ: Asia/Shanghai
       JAR: trip-gateway-9999-1.0-SNAPSHOT.jar
+      TRIP_APPROVAL_JDBC_URL: ${TRIP_APPROVAL_JDBC_URL:-}
+      TRIP_APPROVAL_JDBC_USER: ${TRIP_APPROVAL_JDBC_USER:-}
+      TRIP_APPROVAL_JDBC_PASSWORD: ${TRIP_APPROVAL_JDBC_PASSWORD:-}
       JAVA_OPTS: "-Xms128m -Xmx320m -Dfile.encoding=UTF-8"
       SERVICE_ARGS: "--spring.cloud.nacos.server-addr=nacos:8848"
       TRIP_API_GATEWAY: "http://trip-gateway:9999"

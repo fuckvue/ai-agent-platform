@@ -1,6 +1,7 @@
 package com.kawa.ai.rag;
 
 import com.kawa.ai.domain.DomainRuntime;
+import com.kawa.ai.tenant.TenantContext;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.kawa.ai.config.AiProperties;
@@ -45,8 +46,15 @@ public class RagService {
     private final List<RagSource> sources;
 
     /** 内存快照，重建时整体替换，检索无锁 */
-    private final AtomicReference<List<Chunk>> chunkRef = new AtomicReference<>(Collections.emptyList());
-    private final AtomicReference<Bm25Index> bm25Ref = new AtomicReference<>(new Bm25Index(Collections.emptyList()));
+    private static final class Snapshot {
+        final List<Chunk> chunks;
+        final Bm25Index bm25;
+        Snapshot(List<Chunk> chunks, List<String> texts) {
+            this.chunks = chunks;
+            this.bm25 = new Bm25Index(texts);
+        }
+    }
+    private volatile Snapshot snapshot = new Snapshot(Collections.emptyList(), Collections.emptyList());
     private final AtomicReference<Map<String, Object>> lastBuildRef = new AtomicReference<>(new HashMap<>());
 
     public RagService(JdbcTemplate jdbc, AiProperties props, EmbeddingModel embedder, ObjectMapper mapper,
@@ -82,13 +90,22 @@ public class RagService {
     @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> rebuild() {
         long begin = System.currentTimeMillis();
+        boolean documents = documentDomain();
+        if (documents) {
+            jdbc.queryForObject("SELECT tenant_id FROM ai_tenant WHERE tenant_id=? FOR UPDATE", String.class, TenantContext.get());
+        }
         List<RagDoc> docs = loadDocs();
         int chunkSize = props.getRag().getChunkSize();
         int overlap = props.getRag().getChunkOverlap();
         int maxContent = props.getSource().getMaxContentChars();
 
-        jdbc.update("DELETE FROM ai_rag_chunk");
-        jdbc.update("DELETE FROM ai_rag_doc");
+        for (String table : new String[]{"ai_rag_chunk", "ai_rag_doc"}) {
+            if (documents) {
+                jdbc.update("DELETE FROM " + table + " WHERE doc_id IN (SELECT rag_doc_id FROM ai_kb_owner WHERE tenant_id=?)", TenantContext.get());
+            } else {
+                jdbc.update("DELETE FROM " + table + " WHERE doc_id NOT LIKE 'kb:%'");
+            }
+        }
 
         List<Object[]> docRows = new ArrayList<>();
         List<Object[]> chunkRows = new ArrayList<>();
@@ -127,10 +144,10 @@ public class RagService {
         }
 
         long cost = System.currentTimeMillis() - begin;
-        jdbc.update("INSERT INTO ai_rag_meta(built_at,doc_count,chunk_count,vector_dim,embed_model,cost_ms) VALUES(?,?,?,?,?,?)",
+        if (!documents) jdbc.update("INSERT INTO ai_rag_meta(built_at,doc_count,chunk_count,vector_dim,embed_model,cost_ms) VALUES(?,?,?,?,?,?)",
                 now, docs.size(), chunkCount, embedder.dim(), indexKey(), cost);
 
-        int loaded = loadIndex();
+        int loaded = documents ? chunkCount : loadIndex();
         Map<String, Object> stat = new LinkedHashMap<>();
         stat.put("docCount", docs.size());
         stat.put("chunkCount", chunkCount);
@@ -138,15 +155,17 @@ public class RagService {
         stat.put("vectorDim", embedder.dim());
         stat.put("embedModel", embedder.name());
         stat.put("costMs", cost);
-        lastBuildRef.set(stat);
+        if (!documents) lastBuildRef.set(stat);
         log.info("RAG 索引重建完成: 文档 {} 篇, 切块 {} 个, 向量模型 {}, 耗时 {} ms", docs.size(), chunkCount, embedder.name(), cost);
         return stat;
     }
 
     /** 启动时调用：库里没有索引就建；维度或向量模型变了也重建；否则直接加载内存 */
     public void ensureIndex() {
+        // 文档索引按租户读取；不在无身份的启动线程中扫描或发布。
+        if (documentDomain()) return;
         try {
-            Long cnt = jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_chunk", Long.class);
+            Long cnt = jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_chunk WHERE doc_id NOT LIKE 'kb:%'", Long.class);
             if (cnt == null || cnt == 0) {
                 if (props.getRag().isAutoBuild()) {
                     rebuild();
@@ -170,7 +189,7 @@ public class RagService {
     private boolean needsRebuild() {
         try {
             Map<String, Object> row = jdbc.queryForMap(
-                    "SELECT vector_dim, embed_model FROM ai_rag_chunk ORDER BY id LIMIT 1");
+                    "SELECT vector_dim, embed_model FROM ai_rag_chunk WHERE doc_id NOT LIKE 'kb:%' ORDER BY id LIMIT 1");
             Object dim = row.get("vector_dim");
             Object model = row.get("embed_model");
             if (dim == null || model == null) {
@@ -184,9 +203,24 @@ public class RagService {
     }
 
     /** 从数据库把切块和向量读进内存 */
-    public int loadIndex() {
+    private static boolean documentDomain() {
+        return DomainRuntime.DOC.equals(DomainRuntime.get());
+    }
+
+    private int loadIndex() {
+        snapshot = readSnapshot(false);
+        return snapshot.chunks.size();
+    }
+
+    private Snapshot readSnapshot(boolean documents) {
         List<Chunk> chunks = new ArrayList<>();
-        jdbc.query("SELECT id,doc_id,doc_type,title,dest_name,url,chunk_index,content,token_len,vector FROM ai_rag_chunk ORDER BY doc_id,chunk_index",
+        String filter = documents
+                ? "doc_id IN (SELECT rag_doc_id FROM ai_kb_owner WHERE tenant_id=?)"
+                : "doc_id NOT LIKE 'kb:%'";
+        Object[] params = documents ? new Object[]{indexKey(), embedder.dim(), TenantContext.get()}
+                : new Object[]{indexKey(), embedder.dim()};
+        jdbc.query("SELECT id,doc_id,doc_type,title,dest_name,url,chunk_index,content,token_len,vector FROM ai_rag_chunk"
+                        + " WHERE embed_model=? AND vector_dim=? AND " + filter + " ORDER BY doc_id,chunk_index",
                 (RowCallbackHandler) rs -> {
                     Chunk c = new Chunk();
                     c.setId(rs.getLong("id"));
@@ -200,21 +234,19 @@ public class RagService {
                     c.setTokenLen(rs.getInt("token_len"));
                     c.setVector(fromJson(rs.getString("vector")));
                     chunks.add(c);
-                });
+                }, params);
         List<String> texts = new ArrayList<>(chunks.size());
         for (Chunk c : chunks) {
             texts.add(c.searchText());
         }
-        chunkRef.set(chunks);
-        bm25Ref.set(new Bm25Index(texts));
-        log.info("RAG 内存索引加载完成: {} 个切块", chunks.size());
-        return chunks.size();
+        return new Snapshot(chunks, texts);
     }
 
     // ------------------------------------------------------------------ 检索
 
     public List<Hit> search(String query, int topK) {
-        List<Chunk> chunks = chunkRef.get();
+        Snapshot current = documentDomain() ? readSnapshot(true) : snapshot;
+        List<Chunk> chunks = current.chunks;
         if (chunks.isEmpty()) {
             return Collections.emptyList();
         }
@@ -222,7 +254,7 @@ public class RagService {
         float[] qVec = embedder.embed(query);
         double[] vectorScores = new double[chunks.size()];
         List<String> qTokens = Tokenizer.tokenize(query);
-        double[] lexical = bm25Ref.get().scores(qTokens);
+        double[] lexical = current.bm25.scores(qTokens);
 
         double maxVec = 0;
         double maxLex = 0;
@@ -272,13 +304,20 @@ public class RagService {
 
     public Map<String, Object> stats() {
         Map<String, Object> map = new LinkedHashMap<>();
-        map.put("chunkInMemory", chunkRef.get().size());
-        map.put("bm25Docs", bm25Ref.get().size());
+        Snapshot current = documentDomain() ? readSnapshot(true) : snapshot;
+        map.put("chunkInMemory", current.chunks.size());
+        map.put("bm25Docs", current.bm25.size());
         map.put("embedModel", embedder.name());
         map.put("vectorDim", embedder.dim());
+        if (documentDomain()) {
+            map.put("chunkInDb", current.chunks.size());
+            map.put("docInDb", jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_doc WHERE doc_id IN"
+                    + " (SELECT rag_doc_id FROM ai_kb_owner WHERE tenant_id=?)", Long.class, TenantContext.get()));
+            return map;
+        }
         try {
-            map.put("chunkInDb", jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_chunk", Long.class));
-            map.put("docInDb", jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_doc", Long.class));
+            map.put("chunkInDb", jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_chunk WHERE doc_id NOT LIKE 'kb:%'", Long.class));
+            map.put("docInDb", jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_doc WHERE doc_id NOT LIKE 'kb:%'", Long.class));
             map.put("lastBuild", jdbc.queryForList("SELECT * FROM ai_rag_meta ORDER BY id DESC LIMIT 1"));
         } catch (Exception e) {
             map.put("dbError", e.getMessage());

@@ -42,14 +42,14 @@ spring:
       max-request-size: 35MB
   h2:
     console:
-      enabled: true
+      enabled: false
       path: /h2-console
 
 trip:
   ai:
     domain: ota
 
-    # 各领域人设：切领域时自动切换（POST /ai/domain）
+    # 各领域人设：启动时按实例领域选择
     personas:
       ota: |
         你是「OTA 运维助手」，服务对象是车载 OTA 运维和测试同学。
@@ -149,13 +149,10 @@ trip:
       max-retries: 2
       retry-backoff-ms: 300
       idempotent-ttl-seconds: 300
-      require-approval-for-write: true
       default-role: operator
       max-input-chars: 4000
       guard-input: true
       guard-output: true
-      # 写操作交给智能体自动做内容安全审核，通过即放行（false 回到人工审批）
-      auto-approve: ${AUTO_APPROVE:true}
       plan-first: true
       plan-steps: 3
 

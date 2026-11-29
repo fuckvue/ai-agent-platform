@@ -31,6 +31,7 @@ import java.util.Map;
 public class TripApiClient {
 
     private final RestTemplate rest;
+    private final RestTemplate writes;
     private final ObjectMapper mapper;
     private final String baseUrl;
     private final String username;
@@ -49,6 +50,17 @@ public class TripApiClient {
         f.setConnectTimeout(3000);
         f.setReadTimeout(15000);
         this.rest = new RestTemplate(f);
+        SimpleClientHttpRequestFactory writeFactory = new SimpleClientHttpRequestFactory() {
+            @Override
+            protected void prepareConnection(java.net.HttpURLConnection connection, String method) throws java.io.IOException {
+                super.prepareConnection(connection, method);
+                connection.setInstanceFollowRedirects(false);
+            }
+        };
+        writeFactory.setBufferRequestBody(false);
+        writeFactory.setConnectTimeout(3000);
+        writeFactory.setReadTimeout(15000);
+        this.writes = new RestTemplate(writeFactory);
     }
 
     // ------------------------------------------------------------ 对外方法
@@ -302,8 +314,10 @@ public class TripApiClient {
             HttpHeaders headers = new HttpHeaders();
             headers.setContentType(MediaType.APPLICATION_FORM_URLENCODED);
             headers.set("token", tokenForCall());
-            ResponseEntity<String> resp = rest.exchange(baseUrl + path, HttpMethod.POST,
+            attachApprovalKey(headers);
+            ResponseEntity<String> resp = writes.exchange(baseUrl + path, HttpMethod.POST,
                     new HttpEntity<>(form, headers), String.class);
+            if (!approvalConfirmed(resp)) return "审批转发结果无法确认";
             JsonNode root = parseRoot(resp.getBody());
             if (root == null) {
                 return "调用失败：trip 服务无响应";
@@ -320,10 +334,23 @@ public class TripApiClient {
         headers.setContentType(MediaType.APPLICATION_JSON);
         if (auth) {
             headers.set("token", tokenForCall());
+            attachApprovalKey(headers);
         }
-        ResponseEntity<String> resp = rest.exchange(baseUrl + path, HttpMethod.POST,
+        ResponseEntity<String> resp = writes.exchange(baseUrl + path, HttpMethod.POST,
                 new HttpEntity<>(json, headers), String.class);
-        return parseData(resp.getBody());
+        if (!approvalConfirmed(resp)) return null;
+        JsonNode root = parseRoot(resp.getBody());
+        return root != null && root.path("code").asInt(500) == 200 && root.hasNonNull("data") ? root.get("data") : null;
+    }
+
+    private static boolean approvalConfirmed(ResponseEntity<?> response) {
+        String key = com.kawa.ai.governance.ApprovalExecution.key();
+        return key == null || key.equals(response.getHeaders().getFirst("X-Approval-Dispatch"));
+    }
+
+    private static void attachApprovalKey(HttpHeaders headers) {
+        String key = com.kawa.ai.governance.ApprovalExecution.key();
+        if (key != null) headers.set("Idempotency-Key", key);
     }
 
     private JsonNode exchange(String url, String jsonBody, boolean auth) {

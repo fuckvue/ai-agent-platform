@@ -1,6 +1,7 @@
 package com.kawa.ai.tenant;
 
-import lombok.extern.slf4j.Slf4j;
+import com.kawa.ai.auth.AuthContext;
+import com.kawa.ai.auth.AuthUser;
 import org.springframework.core.Ordered;
 import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
@@ -15,11 +16,10 @@ import java.io.IOException;
 /**
  * 从请求头 X-Tenant-Id 解析租户，写入 {@link TenantContext}，请求结束清理。
  *
- * <p>不传就是 default 租户；传了但不存在的租户直接 400，避免数据串到未知空间。
+ * <p>不传进入公共 default；其它租户必须校验登录用户的成员关系。
  */
-@Slf4j
 @Component
-@Order(Ordered.HIGHEST_PRECEDENCE + 10)
+@Order(Ordered.HIGHEST_PRECEDENCE + 19)
 public class TenantFilter extends OncePerRequestFilter {
 
     public static final String HEADER = "X-Tenant-Id";
@@ -38,18 +38,29 @@ public class TenantFilter extends OncePerRequestFilter {
             tenant = TenantContext.DEFAULT_TENANT;
         }
         tenant = tenant.trim();
-        // 只校验 /ai 下的业务接口，健康检查等放行
-        if (request.getRequestURI().startsWith("/ai") && !tenants.exists(tenant)) {
-            response.setStatus(400);
-            response.setContentType("application/json;charset=UTF-8");
-            response.getWriter().write("{\"code\":501,\"msg\":\"未知租户: " + tenant + "\",\"data\":null}");
+        if (!tenant.matches("[a-z0-9][a-z0-9_-]{0,63}")) {
+            deny(response, 400);
             return;
         }
+        if (!TenantContext.DEFAULT_TENANT.equals(tenant)) {
+            AuthUser user = AuthContext.get();
+            if (user == null || !tenants.isMember(tenant, user.getUserId())) {
+                deny(response, 403);
+                return;
+            }
+        }
+        if (AuthContext.get() != null || !TenantContext.DEFAULT_TENANT.equals(tenant)) response.setHeader("Cache-Control", "private, no-store");
+        response.addHeader("Vary", HEADER);
         TenantContext.set(tenant);
         try {
             chain.doFilter(request, response);
         } finally {
             TenantContext.clear();
         }
+    }
+    private static void deny(HttpServletResponse response, int status) throws IOException {
+        response.setStatus(status);
+        response.setContentType("application/json;charset=UTF-8");
+        response.getWriter().write("{\"code\":" + status + ",\"msg\":\"租户不可用\",\"data\":null}");
     }
 }

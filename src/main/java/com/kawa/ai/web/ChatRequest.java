@@ -11,7 +11,7 @@ public class ChatRequest {
     private String sessionId;
     /** 是否开启联网搜索：开启后知识库不够时会调用 web_search */
     private Boolean webSearch;
-    /** 调用方角色：viewer / operator / admin，不传用默认角色 */
+    /** 旧客户端兼容字段；不参与鉴权 */
     private String role;
 
     /** 用户问题 */

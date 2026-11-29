@@ -238,3 +238,40 @@ CREATE TABLE IF NOT EXISTS ai_kb_image
     PRIMARY KEY (id)
 );
 CREATE INDEX idx_kb_image_doc ON ai_kb_image (doc_id);
+
+-- 新增表：旧知识库没有所有权记录，默认不可见，须由管理员核实后迁移。
+CREATE TABLE IF NOT EXISTS ai_tenant_member (
+    tenant_id VARCHAR(64) NOT NULL,
+    user_id BIGINT NOT NULL,
+    PRIMARY KEY (tenant_id, user_id),
+    FOREIGN KEY (tenant_id) REFERENCES ai_tenant(tenant_id)
+);
+
+CREATE TABLE IF NOT EXISTS ai_kb_owner (
+    doc_id BIGINT NOT NULL PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL,
+    rag_doc_id VARCHAR(80) NOT NULL UNIQUE,
+    storage_key VARCHAR(36) NOT NULL UNIQUE,
+    FOREIGN KEY (doc_id) REFERENCES ai_kb_doc(id) ON DELETE CASCADE,
+    FOREIGN KEY (tenant_id) REFERENCES ai_tenant(tenant_id)
+);
+
+CREATE TABLE IF NOT EXISTS ai_approval_execution (
+    tenant_id VARCHAR(64) NOT NULL,
+    id VARCHAR(36) NOT NULL,
+    intent_hash CHAR(64) NOT NULL,
+    session_id VARCHAR(255) NOT NULL,
+    tool VARCHAR(100) NOT NULL,
+    args LONGTEXT NOT NULL,
+    actor_role VARCHAR(16) NOT NULL,
+    actor_id BIGINT NULL,
+    actor_session_ref CHAR(64) NULL,
+    approver_id BIGINT NULL,
+    state VARCHAR(16) NOT NULL,
+    result LONGTEXT NULL,
+    created_at TIMESTAMP NOT NULL,
+    updated_at TIMESTAMP NOT NULL,
+    PRIMARY KEY (tenant_id, id),
+    UNIQUE (tenant_id, intent_hash),
+    FOREIGN KEY (tenant_id) REFERENCES ai_tenant(tenant_id)
+);

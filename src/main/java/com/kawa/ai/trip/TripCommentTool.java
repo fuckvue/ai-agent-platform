@@ -78,6 +78,7 @@ public class TripCommentTool implements AgentTool {
             return ToolOutcome.error("type 只能是 strategy 或 travel");
         }
 
+        if (!"成功".equals(result)) return ToolOutcome.error(result);
         ObjectNode root = Json.MAPPER.createObjectNode();
         root.put("tool", name());
         root.put("type", type);

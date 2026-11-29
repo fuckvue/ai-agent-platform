@@ -47,6 +47,7 @@ public class ChatController {
     /** SSE 超时时间：一次问答最长 3 分钟 */
     private static final long SSE_TIMEOUT = 180_000L;
 
+    private final com.kawa.ai.tenant.TenantPolicy tenantPolicy;
     private final AiAgent agent;
     private final ConversationMemory memory;
     private final ToolRegistry toolRegistry;
@@ -63,7 +64,8 @@ public class ChatController {
     public ChatController(AiAgent agent, ConversationMemory memory, ToolRegistry toolRegistry,
                           RagService ragService, EmbeddingModel embeddingModel, AiProperties props,
                           McpSessions mcpSessions, ObjectMapper mapper,
-                          com.kawa.ai.governance.ToolPolicy toolPolicy) {
+                          com.kawa.ai.governance.ToolPolicy toolPolicy, com.kawa.ai.tenant.TenantPolicy tenantPolicy) {
+        this.tenantPolicy = tenantPolicy;
         this.agent = agent;
         this.memory = memory;
         this.toolRegistry = toolRegistry;
@@ -249,26 +251,16 @@ public class ChatController {
     public R<java.util.Map<String, Object>> domain() {
         java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
         m.put("current", DomainRuntime.get());
-        m.put("available", java.util.Arrays.asList("ota", "trip", "doc"));
+        m.put("available", java.util.Arrays.asList("ota", "trip", "doc", "travel"));
         m.put("tools", toolRegistry.all().size());
         return R.ok(m);
     }
 
-    /** 热切换领域：不用重启 */
+    /** 保留旧入口以便客户端收到明确的迁移提示。 */
     @PostMapping("/domain")
-    public R<java.util.Map<String, Object>> switchDomain(@RequestParam String value) {
-        String v = DomainRuntime.normalize(value);
-        if (!DomainRuntime.isKnown(v)) {
-            return R.error(R.CODE_ERROR_PARAM, "不支持的领域: " + value + "（可选 ota / trip / doc）");
-        }
-        String from = DomainRuntime.get();
-        DomainRuntime.set(v);
-        toolRegistry.logSwitch(v);
-        java.util.Map<String, Object> m = new java.util.LinkedHashMap<>();
-        m.put("from", from);
-        m.put("current", v);
-        m.put("tools", toolRegistry.all().size());
-        return R.ok(m);
+    @org.springframework.web.bind.annotation.ResponseStatus(org.springframework.http.HttpStatus.CONFLICT)
+    public R<Void> switchDomain() {
+        return R.error(409, "领域是实例启动配置，请设置 trip.ai.domain 后重启");
     }
 
     @GetMapping("/health")
@@ -297,12 +289,7 @@ public class ChatController {
     @GetMapping("/tools")
     public R<List<Map<String, Object>>> tools() {
         List<Map<String, Object>> list = new ArrayList<>();
-        // 演示模式下按 viewer 过滤，避免「看得见但调不动」
-        // 优先用登录用户的真实角色；没登录时按演示只读或默认角色
-        com.kawa.ai.auth.AuthUser authUser = com.kawa.ai.auth.AuthContext.get();
-        String showRole = authUser != null && authUser.getRole() != null && !authUser.getRole().isEmpty()
-                ? authUser.getRole()
-                : (props.getDemo().isEnabled() ? "viewer" : props.getGovernance().getDefaultRole());
+        String showRole = tenantPolicy.chatRole(props.getDemo().isEnabled());
         for (AgentTool tool : toolRegistry.all()) {
             if (!toolPolicy.allowed(tool, showRole)) {
                 continue;

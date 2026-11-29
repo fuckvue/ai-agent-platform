@@ -136,19 +136,7 @@ public class AiAgent {
         String sid = (sessionId == null || sessionId.trim().isEmpty()) ? UUID.randomUUID().toString() : sessionId.trim();
         String q = question == null ? "" : question.trim();
 
-        String requestedRole = (role == null || role.trim().isEmpty())
-                ? props.getGovernance().getDefaultRole() : role.trim();
-        // 已登录：角色由 trip_user.level 决定，完全不信任前端传的 role
-        com.kawa.ai.auth.AuthUser authUser = com.kawa.ai.auth.AuthContext.get();
-        if (authUser != null && authUser.getRole() != null && !authUser.getRole().isEmpty()) {
-            requestedRole = authUser.getRole();
-        }
-        // 公网演示：一律只读，不信任前端传的角色
-        if (props.getDemo().isEnabled()) {
-            requestedRole = "viewer";
-        }
-        // 租户可以限制最高角色（比如 demo 租户最多到 operator）
-        String roleName = tenantPolicy.effectiveRole(com.kawa.ai.tenant.TenantContext.get(), requestedRole);
+        String roleName = tenantPolicy.chatRole(props.getDemo().isEnabled());
         com.kawa.ai.governance.InputGuard.Check chk = inputGuard.check(q);
         if (!chk.isAllowed()) {
             AgentAnswer blocked = AgentAnswer.builder().sessionId(sid)

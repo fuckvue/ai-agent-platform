@@ -25,7 +25,10 @@ public class RagController {
 
     private final RagService ragService;
 
-    public RagController(RagService ragService) {
+    private final com.kawa.ai.tenant.TenantPolicy tenantPolicy;
+
+    public RagController(RagService ragService, com.kawa.ai.tenant.TenantPolicy tenantPolicy) {
+        this.tenantPolicy = tenantPolicy;
         this.ragService = ragService;
     }
 
@@ -65,6 +68,7 @@ public class RagController {
     /** 全量重建知识库索引（新增攻略后调用一次即可） */
     @PostMapping("/rebuild")
     public R<Map<String, Object>> rebuild() {
+        if (!tenantPolicy.writeAllowed(com.kawa.ai.tenant.TenantContext.get())) return R.error(403, "当前租户不允许重建索引");
         return R.ok(ragService.rebuild());
     }
 

@@ -17,6 +17,22 @@
 
 > 只想跑起来看看？→ [**快速开始**](docs/快速开始.md)（装 JDK 8，一条命令，五分钟出效果）
 
+## 两项 P0 改进与升级
+
+| 改进 | 行为变化 |
+| --- | --- |
+| 私有租户隔离 | `X-Tenant-Id` 用于选择租户。服务端核验登录身份和 `ai_tenant_member` 成员关系，并按租户读取知识库文档、正文、附件、RAG 检索结果和 MCP 资源。聊天页和知识库页支持切换租户。`default` 保留为公共演示空间。 |
+| 写操作审批去重 | 审批单由数据库原子领取。旅游网关持久化审批键，同一审批键最多向下游转发一次。审批成功后再次批准会返回已保存的结果。超时或进程中断后，保留原审批单供核对，系统不会自动重发。 |
+
+**升级顺序**
+
+1. 在生产环境使用 MySQL。先安装旅游网关去重表并部署网关补丁，再启用新版审批链路。补丁位于 [`trip-integration/trip-gateway-9999/`](trip-integration/trip-gateway-9999/)。
+2. 配置私有租户成员关系，并让用户重新登录。无法确认租户归属的旧文档默认隐藏，确认归属后再迁移或重新上传。
+3. 不同业务领域建议使用独立实例和索引库。部署参数、历史数据迁移和审批异常处理详见 [P0 升级指南](docs/P0升级.md)。
+
+**验证结果**。本地 H2 全量测试通过 18 项，独立 MySQL 8 环境通过 3 项集成测试。旅游网关补丁编译通过，并完成并发 HTTP 验证。同一个审批键的两个并发请求中，网关只转发一次，另一请求返回 HTTP `409`。
+
+
 ## 能力全景
 
 企业级 Agent 平台该有的能力，逐项对照实现状态：
@@ -32,14 +48,14 @@
 | 7 | 上下文 / 记忆 / 会话状态 | 滑动窗口 + Redis 持久化 + 租户隔离 | ✅ |
 | 8 | 失败重试 | 只读工具退避重试，写操作不重试（防重复副作用） | ✅ |
 | 9 | 降级 | 大模型不可用 → 规则引擎，链路不断 | ✅ |
-| 10 | HITL | 审批单 → 人工批准 → 预执行并缓存结果 | ✅ |
+| 10 | HITL | 审批单 → 人工批准 → 原子领取并保存结果 | ✅ |
 | 11 | 可观测 | 对话全量落库（工具轨迹/耗时/引用）+ actuator | ✅ |
 | 12 | 评测 | `eval/golden-set.jsonl` + 关键词/工具命中率 | ✅ |
 | 13 | 数据回流 | 点赞点踩落库，bad case 可导出成评测用例 | ✅ |
 | 14 | 成本 | token 截断、历史窗口、幂等缓存、结果长度限制 | ✅ |
 | 15 | 安全 | 注入特征拦截、PII 脱敏、去 script 标签 | ✅ |
 | 17 | 技能（Skills） | `skills/*/SKILL.md` + `load_skill`，按需加载流程说明 | ✅ |
-| 18 | 问数（NL2SQL） | 自然语言 → SQL → 只读执行，白名单 + LIMIT + 超时 | ✅ |
+| 18 | 问数（NL2SQL） | 默认关闭。启用后使用独立的只读业务库账号，限制查询行数及超时 | ✅ |
 | 19 | 工具观测 | `ai_tool_stat` + `/ai/tool-stats` + 统计页 | ✅ |
 | 21 | 公网演示 | 访问码 + 每 IP 每日限额 + 强制只读；Cloudflare Tunnel 免备案外网 | ✅ |
 | 20 | 渠道接入（公众号） | webhook 验签 → 5s 内 ACK → 异步跑 Agent → 客服消息推送；按 MsgId 去重 | ✅ |
@@ -132,7 +148,7 @@ skills/data-query/SKILL.md     问数规范
 | --- | --- | --- |
 | **任务规划** | `Planner` 先用模型把问题拆 1~3 步，注入 system prompt | 日志 `任务规划 3 步: [...]` |
 | **工具权限** | `ToolPolicy`：viewer / operator / admin 三级，工具声明 `requiredRole` | viewer 调写操作 → 工具不暴露 |
-| **写操作审批（HITL）** | `ApprovalStore` + `/ai/approvals`：写操作挂起，人批准后预执行并缓存 | 审批单 `6797e6ef` → 批准 → 任务落库 |
+| **写操作审批（HITL）** | `ApprovalStore` + `/ai/approvals`：写操作挂起，人批准后原子领取并保存结果 | 审批单 `6797e6ef` → 批准 → 任务落库 |
 | **沙箱与超时** | `ToolGovernor`：单次 10s 超时、只读工具重试 2 次、幂等缓存 5 分钟 | 超时返回明确错误码 |
 | **失败重试** | 只读工具失败退避重试，写操作不重试（防重复副作用） | — |
 | **输出护栏** | `OutputGuard`：手机号/身份证/邮箱脱敏、去 script 标签 | 任务号不再被误脱敏 |
@@ -143,9 +159,9 @@ skills/data-query/SKILL.md     问数规范
 
 ```bash
 # 待审批
-curl http://127.0.0.1:8080/ai/approvals
+curl -H "X-Auth-Token: $AI_TOKEN" -H "X-Tenant-Id: $TENANT" http://127.0.0.1:8080/ai/approvals
 # 批准（会真正执行并缓存结果）
-curl -X POST http://127.0.0.1:8080/ai/approvals/{id}/approve
+curl -X POST -H "X-Auth-Token: $AI_TOKEN" -H "X-Tenant-Id: $TENANT" http://127.0.0.1:8080/ai/approvals/{id}/approve
 # 评测
 curl -X POST "http://127.0.0.1:8080/ai/eval/run?limit=5"
 # 反馈
@@ -175,13 +191,7 @@ spring:
     port: ${REDIS_PORT:6379}
 ```
 
-审批单也存 Redis：
-
-```
-ai:appr:{tenant}:{id}      STRING  JSON 审批单，TTL 3 天
-ai:appr:index:{tenant}     ZSET    id → createdAt
-ai:appr:ok:{tenant}:{hash} STRING  审批通过后的执行结果
-```
+审批单及执行结果写入 `ai_approval_execution`，由 H2 或 MySQL 保存。生产请使用 MySQL。
 
 存储结构：
 
@@ -207,27 +217,7 @@ curl -X POST "http://127.0.0.1:8080/ai/session/clear?sessionId=r1"
 回答正确命中上一轮上下文。
 ### 多租户隔离
 
-请求头 `X-Tenant-Id` 指定租户，不传就是 `default`。租户决定两件事：**能到多高的角色**、**能不能写**。
-
-| 租户 | max_role | write_enabled | 效果 |
-| --- | --- | --- | --- |
-| `default` | admin | ✅ | 全权限（含免审批） |
-| `demo-ops` | operator | ✅ | 可写，但写操作要审批 |
-| `demo-view` | viewer | ❌ | 只读，连 admin 角色也被降级为 viewer |
-
-```bash
-# 只读租户 + admin 角色 → 实际生效角色被降到 viewer，写工具直接不暴露
-curl -H "X-Tenant-Id: demo-view" -H "Content-Type: application/json" \
-  -d '{"sessionId":"s1","role":"admin","message":"给某车下发升级"}' \
-  http://127.0.0.1:8080/ai/chat
-
-# 租户列表 / 当前租户
-curl http://127.0.0.1:8080/ai/tenants
-curl -H "X-Tenant-Id: demo-ops" http://127.0.0.1:8080/ai/tenant/current
-
-# 未知租户直接 400
-curl -H "X-Tenant-Id: nope" http://127.0.0.1:8080/ai/health   # HTTP 400
-```
+请求头 `X-Tenant-Id` 指定租户。`default` 为公共演示空间，其他租户必须先在 `ai_tenant_member` 中开通成员关系。租户的 `max_role` 限制有效角色，`write_enabled` 控制是否允许写入。`/ai/tenants` 只列出当前用户可用的租户。
 
 隔离范围：
 
@@ -238,15 +228,12 @@ curl -H "X-Tenant-Id: nope" http://127.0.0.1:8080/ai/health   # HTTP 400
 | 反馈 | `ai_feedback.tenant_id`，`/ai/feedback/bad` 只返回本租户 |
 | 对话日志 | `ai_chat_log.tenant_id` |
 
-实测：`default` 租户问过的车，`demo-ops` 租户用**同一个 sessionId** 追问「我刚才问了你什么」，
-回答「这是我们对话的第一条消息」——会话完全隔离。
 ### 知识库导入方式
 
 | 方式 | 接口 | 说明 |
 | --- | --- | --- |
 | 浏览器上传 | `POST /ai/kb/upload` | PDF / Word / TXT / MD，30MB 内 |
 | **URL 导入** | `POST /ai/kb/import-url?url=` | 抓网页 → 转 Markdown → 入库（百科/博客/文档页） |
-| **离线目录** | `POST /ai/kb/import-dir?dir=` | 服务器本地目录批量导入，不用浏览器 |
 | **整模块导入** | `POST /ai/kb/import-module?url=` | 给教程/仓库入口，自动发现下属页面并全部入库；`GET /ai/kb/discover` 可先看范围 |
 | **对话导入** | 工具 `kb_import`（需 operator 及以上） | 在对话里说「把这个链接加入知识库」，模型直接抓取入库 |
 
@@ -268,19 +255,9 @@ URL 导入**支持的站点**（按站点定制抓取规则）：
 
 > 谷歌系站点需要代理：`KB_HTTP_PROXY=127.0.0.1:7897`（同时建议加 `-Djava.net.preferIPv4Stack=true`，否则会卡在 IPv6 上超时）。
 
-### 写操作自动审核
+### 写操作审批
 
-发游记、写评论默认**不再人工审批**，交给智能体做内容安全审核：
-
-```
-词表（政治/色情/赌博/毒品/暴力/违法）→ 命中即拒
-  ↓ 没命中
-模型判断（变体、隐晦表达）→ 通过即执行
-```
-
-配置：`trip.ai.governance.auto-approve: true`（默认开）。关掉则回到人工审批。
-
-测试接口：`POST /ai/moderation/check?text=...`
+所有 Agent 写操作由允许写入的租户管理员批准。预检接口 `POST /ai/moderation/check?text=...` 仍可用于内容审核。审批状态及失败处置见 [P0 升级指南](docs/P0升级.md)。
 
 ### 演示数据从哪来
 
@@ -518,12 +495,7 @@ GET 列表 / 首页        → 200（读接口不拦）
 
 另外三个线程切换导致登录态丢失（工具执行 / 流式问答），也都在这轮修掉。
 
-**运行时热切换**（不用重启）：页头下拉框，或直接调接口
-
-```bash
-curl http://127.0.0.1:8080/ai/domain              # 当前领域 + 可选领域
-curl -X POST "http://127.0.0.1:8080/ai/domain?value=ota"   # 切到车载运维
-```
+**领域只在启动时选择**，查询当前值使用 `GET /ai/domain`；旧 POST 接口返回 HTTP 409。不同领域的实例应使用不同的索引数据库。`trip.ai.domain` 的取值影响以下配置：
 
 领域通过 `trip.ai.domain` 切换，影响三处配置：
 

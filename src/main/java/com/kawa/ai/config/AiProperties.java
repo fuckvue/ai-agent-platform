@@ -205,13 +205,10 @@ public class AiProperties {
         private int maxRetries = 2;
         private long retryBackoffMs = 300;
         private long idempotentTtlSeconds = 300;
-        private boolean requireApprovalForWrite = true;
         private String defaultRole = "operator";
         private int maxInputChars = 4000;
         private boolean guardInput = true;
         private boolean guardOutput = true;
-        /** 写操作交给智能体做内容安全审核，通过即放行（false 回到人工审批） */
-        private boolean autoApprove = true;
         private boolean planFirst = true;
         private int planSteps = 3;
     }
