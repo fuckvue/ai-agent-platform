@@ -99,42 +99,6 @@ public class KnowledgeBaseController {
         return R.ok(moduleImporter.discover(url));
     }
 
-    /** 离线导入：扫描本地目录，把里面的文档全部入库 */
-    @PostMapping("/import-dir")
-    public R<Map<String, Object>> importDir(@RequestParam String dir) {
-        java.io.File d = new java.io.File(dir);
-        if (!d.isDirectory()) {
-            return R.error(R.CODE_ERROR_PARAM, "目录不存在: " + dir);
-        }
-        java.io.File[] files = d.listFiles();
-        int ok = 0;
-        int skip = 0;
-        List<String> errors = new java.util.ArrayList<>();
-        if (files != null) {
-            for (java.io.File f : files) {
-                if (!f.isFile()) {
-                    continue;
-                }
-                try {
-                    Map<String, Object> r = kb.importFile(f);
-                    if (r == null) {
-                        skip++;
-                    } else {
-                        ok++;
-                    }
-                } catch (Exception e) {
-                    errors.add(f.getName() + ": " + e.getMessage());
-                }
-            }
-        }
-        Map<String, Object> out = new java.util.LinkedHashMap<>();
-        out.put("dir", dir);
-        out.put("imported", ok);
-        out.put("skipped", skip);
-        out.put("errors", errors);
-        return R.ok(out);
-    }
-
     /** 某文档的图片列表 */
     @GetMapping("/images/{docId}")
     public R<List<Map<String, Object>>> images(@PathVariable long docId) {
@@ -154,7 +118,7 @@ public class KnowledgeBaseController {
                 : name.endsWith(".gif") ? "image/gif" : "image/jpeg";
         return org.springframework.http.ResponseEntity.ok()
                 .header("Content-Type", ct)
-                .header("Cache-Control", "public, max-age=86400")
+                .header("Cache-Control", "private, no-store")
                 .body(bytes);
     }
 

@@ -9,6 +9,9 @@ import com.kawa.ai.llm.LlmMessage;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -35,11 +38,12 @@ import java.util.regex.Pattern;
  */
 @Slf4j
 @Component
+@ConditionalOnProperty(prefix = "trip.ai.nl2sql", name = "enabled", havingValue = "true")
 public class SqlQueryTool implements AgentTool {
 
     private static final String[] ALLOWED_TABLES = {
             "ota_vehicle", "ota_component", "ota_task", "ota_fault_code",
-            "ota_doc", "ota_network_monitor", "ai_chat_log", "ai_feedback"
+            "ota_doc", "ota_network_monitor"
     };
 
     private static final String[] FORBIDDEN = {
@@ -55,8 +59,6 @@ public class SqlQueryTool implements AgentTool {
             + "ota_fault_code(code, part_code, level, title, cause, solution)\n"
             + "ota_doc(id, doc_type, title, content, vin, fault_code, create_time)\n"
             + "ota_network_monitor(vin, ts, signal, latency_ms, packet_loss, network_type)\n"
-            + "ai_chat_log(tenant_id, session_id, question, answer, model, cost_ms, created_at)\n"
-            + "ai_feedback(tenant_id, session_id, question, answer, rating, comment, created_at)\n"
             + "\n状态取值：ota_task.status ∈ 成功/失败/进行中/待下发；ota_vehicle.ota_status ∈ 空闲/升级中/升级失败；"
             + "ota_fault_code.level ∈ P0/P1/P2";
 
@@ -73,9 +75,13 @@ public class SqlQueryTool implements AgentTool {
     private final List<ChatModel> models;
     private final JdbcTemplate jdbc;
 
-    public SqlQueryTool(List<ChatModel> models, JdbcTemplate jdbc) {
+    public SqlQueryTool(List<ChatModel> models,
+                        @Value("${trip.ai.nl2sql.jdbc-url}") String url,
+                        @Value("${trip.ai.nl2sql.jdbc-user}") String user,
+                        @Value("${trip.ai.nl2sql.jdbc-password}") String password) {
         this.models = models;
-        this.jdbc = jdbc;
+        // A separate, read-only database identity isolates generated SQL from platform data.
+        this.jdbc = new JdbcTemplate(new DriverManagerDataSource(url, user, password));
     }
 
     @Override

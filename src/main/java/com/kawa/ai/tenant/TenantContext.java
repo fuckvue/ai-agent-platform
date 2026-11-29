@@ -22,6 +22,12 @@ public final class TenantContext {
         return t == null || t.isEmpty() ? DEFAULT_TENANT : t;
     }
 
+    /** Current transport identity, used to bind long-lived MCP sessions. */
+    public static String requestIdentity() {
+        com.kawa.ai.auth.AuthUser user = com.kawa.ai.auth.AuthContext.get();
+        return get() + ":" + (user == null ? "anonymous" : user.getUserId());
+    }
+
     public static void clear() {
         HOLDER.remove();
     }

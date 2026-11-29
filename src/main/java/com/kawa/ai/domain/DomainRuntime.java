@@ -4,10 +4,10 @@ import com.kawa.ai.config.AiProperties;
 import org.springframework.stereotype.Component;
 
 /**
- * 当前领域（运行时可变，静态持有，省去各处注入）。
+ * 当前领域（启动时确定，静态持有，省去各处注入）。
  *
  * <p>领域决定三件事：挂哪些工具、启哪些检索源、用哪套人设。
- * 启动时取配置值，之后可通过 <code>POST /ai/domain</code> 热切换，不用重启。
+ * 启动时取配置值，运行期间不允许请求修改。
  */
 @Component
 public class DomainRuntime {
@@ -20,15 +20,12 @@ public class DomainRuntime {
     private static volatile String current = OTA;
 
     public DomainRuntime(AiProperties props) {
+        if (!isKnown(props.getDomain())) throw new IllegalArgumentException("未知领域: " + props.getDomain());
         current = normalize(props.getDomain());
     }
 
     public static String get() {
         return current;
-    }
-
-    public static void set(String d) {
-        current = normalize(d);
     }
 
     public static String normalize(String d) {

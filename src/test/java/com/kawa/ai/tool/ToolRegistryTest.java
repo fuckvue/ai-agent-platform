@@ -45,7 +45,8 @@ class ToolRegistryTest {
     @Test
     void onlyCurrentDomainAndWildcardToolsAreRegistered() {
         AiProperties props = new AiProperties();
-        com.kawa.ai.domain.DomainRuntime.set("ota");
+        props.setDomain("ota");
+        new com.kawa.ai.domain.DomainRuntime(props);
         ToolRegistry registry = new ToolRegistry(Arrays.asList(
                 fake("ota_tool", "ota"),
                 fake("travel_tool", "travel"),
@@ -62,7 +63,9 @@ class ToolRegistryTest {
 
     @Test
     void unknownToolReturnsErrorInsteadOfThrowing() {
-        com.kawa.ai.domain.DomainRuntime.set("doc");
+        AiProperties props = new AiProperties();
+        props.setDomain("doc");
+        new com.kawa.ai.domain.DomainRuntime(props);
         ToolRegistry registry = new ToolRegistry(Arrays.asList(fake("doc_tool", "doc")), new com.kawa.ai.governance.ToolMetrics(new org.springframework.jdbc.core.JdbcTemplate()));
 
         ToolOutcome outcome = registry.invoke("not_exists", Json.MAPPER.createObjectNode());

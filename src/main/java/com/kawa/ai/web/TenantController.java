@@ -28,7 +28,15 @@ public class TenantController {
     public R<Map<String, Object>> list() {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("current", TenantContext.get());
-        m.put("tenants", tenants.list());
+        com.kawa.ai.auth.AuthUser user = com.kawa.ai.auth.AuthContext.get();
+        List<Map<String, Object>> available = new java.util.ArrayList<>();
+        for (Map<String, Object> tenant : tenants.list()) {
+            String id = String.valueOf(tenant.get("tenantId"));
+            if (TenantContext.DEFAULT_TENANT.equals(id) || (user != null && tenants.isMember(id, user.getUserId()))) {
+                available.add(tenant);
+            }
+        }
+        m.put("tenants", available);
         return R.ok(m);
     }
 

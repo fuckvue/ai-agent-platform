@@ -1,6 +1,8 @@
 package com.kawa.ai.kb;
 
 import com.kawa.ai.domain.DomainRuntime;
+import com.kawa.ai.tenant.TenantContext;
+import org.springframework.transaction.annotation.Transactional;
 
 import com.kawa.ai.config.AiProperties;
 import com.kawa.ai.rag.RagDoc;
@@ -52,6 +54,7 @@ public class KnowledgeBaseService {
     /**
      * 上传并入库。解析成功后立刻重建索引（文档域下才真正生效）。
      */
+    @Transactional
     public Map<String, Object> upload(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new IllegalArgumentException("请选择文件");
@@ -85,6 +88,7 @@ public class KnowledgeBaseService {
         String hash = sha1(text);
         // 用 GeneratedKeyHolder 取自增主键，MySQL / H2 都通用（LAST_INSERT_ID() 只有 MySQL 认）
         org.springframework.jdbc.support.GeneratedKeyHolder keyHolder = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        lockWritableTenant();
         jdbc.update(con -> {
             java.sql.PreparedStatement ps = con.prepareStatement(sql, new String[]{"id"});
             ps.setString(1, finalName);
@@ -100,11 +104,12 @@ public class KnowledgeBaseService {
             return ps;
         }, keyHolder);
 
-        Long id = keyHolder.getKey() == null ? 0L : keyHolder.getKey().longValue();
+        long id = java.util.Objects.requireNonNull(keyHolder.getKey(), "missing document id").longValue();
+        String storageKey = assignOwner(id);
         // 抽文档里的图片（失败不影响文本入库）
         int imageCount = 0;
         try (InputStream imgIn = file.getInputStream()) {
-            imageCount = saveImages(id, imageExtractor.extract(imgIn, name, id, imageDir));
+            imageCount = saveImages(id, imageExtractor.extract(imgIn, name, id, imageDir + "/" + storageKey));
         } catch (Exception e) {
             log.warn("图片抽取跳过 {}: {}", name, e.getMessage());
         }
@@ -132,6 +137,7 @@ public class KnowledgeBaseService {
     }
 
     /** URL 导入：把网页正文存成知识库文档（source_url 记录来源） */
+    @Transactional
     public Map<String, Object> importText(String name, String text, String sourceUrl) {
         if (text == null || text.trim().length() < 20) {
             throw new IllegalStateException("抓到的正文太短，可能不是文章页（需要 JS 渲染的页面抓不到）");
@@ -140,6 +146,7 @@ public class KnowledgeBaseService {
         String hash = sha1(text);
         Timestamp now = new Timestamp(System.currentTimeMillis());
         org.springframework.jdbc.support.GeneratedKeyHolder keyHolder = new org.springframework.jdbc.support.GeneratedKeyHolder();
+        lockWritableTenant();
         jdbc.update(con -> {
             java.sql.PreparedStatement ps = con.prepareStatement(
                     "INSERT INTO ai_kb_doc(name,file_type,size_bytes,char_count,chunk_count,status,error_msg,"
@@ -159,7 +166,8 @@ public class KnowledgeBaseService {
             ps.setInt(12, 0);
             return ps;
         }, keyHolder);
-        Long id = keyHolder.getKey() == null ? 0L : keyHolder.getKey().longValue();
+        long id = java.util.Objects.requireNonNull(keyHolder.getKey(), "missing document id").longValue();
+        assignOwner(id);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("id", id);
         result.put("name", name);
@@ -175,6 +183,7 @@ public class KnowledgeBaseService {
     }
 
     /** 离线导入：从本地文件读文本入库（不做浏览器上传） */
+    @Transactional(rollbackFor = Exception.class)
     public Map<String, Object> importFile(java.io.File f) throws Exception {
         String name = f.getName();
         if (!extractor.supported(name)) {
@@ -188,7 +197,7 @@ public class KnowledgeBaseService {
     }
 
     /** 保存抽出来的图片，返回张数 */
-    public int saveImages(long docId, List<ImageExtractor.Extracted> images) {
+    private int saveImages(long docId, List<ImageExtractor.Extracted> images) {
         if (images == null || images.isEmpty()) {
             return 0;
         }
@@ -212,19 +221,19 @@ public class KnowledgeBaseService {
     /** 某文档的图片列表 */
     public List<Map<String, Object>> images(long docId) {
         return jdbc.queryForList("SELECT id, name, page_no AS \"pageNo\", size_bytes AS \"sizeBytes\""
-                + " FROM ai_kb_image WHERE doc_id=? ORDER BY id", docId);
+                + " FROM ai_kb_image WHERE doc_id=? AND doc_id IN (SELECT doc_id FROM ai_kb_owner WHERE tenant_id=?) ORDER BY id", docId, TenantContext.get());
     }
 
     /** 图片文件路径（用于接口输出） */
     public java.io.File imageFile(long imageId) {
         List<Map<String, Object>> rows = jdbc.queryForList(
-                "SELECT doc_id AS d, name AS n FROM ai_kb_image WHERE id=?", imageId);
+                "SELECT i.doc_id AS d, i.name AS n, o.storage_key AS k FROM ai_kb_image i JOIN ai_kb_owner o ON o.doc_id=i.doc_id WHERE i.id=? AND o.tenant_id=?", imageId, TenantContext.get());
         if (rows.isEmpty()) {
             return null;
         }
         long docId = ((Number) rows.get(0).get("d")).longValue();
         String name = String.valueOf(rows.get(0).get("n"));
-        java.io.File f = new java.io.File(imageDir + java.io.File.separator + docId, name);
+        java.io.File f = new java.io.File(imageDir + "/" + rows.get(0).get("k") + "/" + docId, name);
         return f.exists() ? f : null;
     }
 
@@ -235,21 +244,37 @@ public class KnowledgeBaseService {
                         + "d.char_count AS \"charCount\", "
                         + "(SELECT COUNT(*) FROM ai_rag_chunk c WHERE c.doc_id = CONCAT('kb:', d.id)) AS \"chunkCount\", "
                         + "d.status, d.error_msg AS \"errorMsg\", d.created_at AS \"createdAt\" "
-                        + "FROM ai_kb_doc d ORDER BY d.id DESC");
+                        + "FROM ai_kb_doc d JOIN ai_kb_owner o ON d.id=o.doc_id WHERE o.tenant_id=? ORDER BY d.id DESC", TenantContext.get());
     }
 
+    @Transactional
     public boolean delete(long id) {
-        int n = jdbc.update("DELETE FROM ai_kb_doc WHERE id = ?", id);
-        if (n > 0 && "doc".equalsIgnoreCase(DomainRuntime.get())) {
-            ragService.rebuild();
-        }
-        return n > 0;
+        lockWritableTenant();
+        String tenant = TenantContext.get();
+        if (read(id).isEmpty()) return false;
+        jdbc.update("DELETE FROM ai_rag_chunk WHERE doc_id=?", "kb:" + id);
+        jdbc.update("DELETE FROM ai_rag_doc WHERE doc_id=?", "kb:" + id);
+        jdbc.update("DELETE FROM ai_kb_image WHERE doc_id=?", id);
+        return jdbc.update("DELETE FROM ai_kb_doc WHERE id=? AND id IN (SELECT doc_id FROM ai_kb_owner WHERE tenant_id=?)", id, tenant) == 1;
+    }
+
+    private void lockWritableTenant() {
+        Boolean allowed = jdbc.queryForObject("SELECT write_enabled FROM ai_tenant WHERE tenant_id=? FOR UPDATE",
+                Boolean.class, TenantContext.get());
+        if (!Boolean.TRUE.equals(allowed)) throw new IllegalStateException("当前租户不允许修改知识库");
+    }
+
+    private String assignOwner(long id) {
+        String storageKey = java.util.UUID.randomUUID().toString();
+        jdbc.update("INSERT INTO ai_kb_owner(doc_id,tenant_id,rag_doc_id,storage_key) VALUES(?,?,?,?)",
+                id, TenantContext.get(), "kb:" + id, storageKey);
+        return storageKey;
     }
 
     public Map<String, Object> stats() {
         Map<String, Object> map = new LinkedHashMap<>();
-        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM ai_kb_doc", Long.class);
-        Long chars = jdbc.queryForObject("SELECT COALESCE(SUM(char_count),0) FROM ai_kb_doc", Long.class);
+        Long total = jdbc.queryForObject("SELECT COUNT(*) FROM ai_kb_owner WHERE tenant_id=?", Long.class, TenantContext.get());
+        Long chars = jdbc.queryForObject("SELECT COALESCE(SUM(d.char_count),0) FROM ai_kb_doc d JOIN ai_kb_owner o ON d.id=o.doc_id WHERE o.tenant_id=?", Long.class, TenantContext.get());
         map.put("docCount", total);
         map.put("charCount", chars);
         map.put("domain", DomainRuntime.get());
@@ -259,14 +284,14 @@ public class KnowledgeBaseService {
     /** 取一篇文档的正文（给 read_document 工具用） */
     public Map<String, Object> read(long id) {
         List<Map<String, Object>> list = jdbc.queryForList(
-                "SELECT id, name, char_count AS \"charCount\", content FROM ai_kb_doc WHERE id = ?", id);
+                "SELECT d.id, d.name, d.char_count AS \"charCount\", d.content FROM ai_kb_doc d JOIN ai_kb_owner o ON d.id=o.doc_id WHERE d.id=? AND o.tenant_id=?", id, TenantContext.get());
         return list.isEmpty() ? new LinkedHashMap<>() : new LinkedHashMap<>(list.get(0));
     }
 
     /** 供 RagSource 使用：所有 READY 文档转成 RagDoc */
     public List<RagDoc> loadAsRagDocs() {
         List<RagDoc> docs = new ArrayList<>();
-        jdbc.query("SELECT id, name, file_type, char_count, content FROM ai_kb_doc WHERE status = 'READY' ORDER BY id",
+        jdbc.query("SELECT d.id, d.name, d.file_type, d.char_count, d.content FROM ai_kb_doc d JOIN ai_kb_owner o ON d.id=o.doc_id WHERE d.status='READY' AND o.tenant_id=? ORDER BY d.id",
                 (RowCallbackHandler) rs -> {
                     long id = rs.getLong("id");
                     String name = rs.getString("name");
@@ -280,7 +305,7 @@ public class KnowledgeBaseService {
                             .url("/ai/?kb=" + id)
                             .text(rs.getString("content"))
                             .build());
-                });
+                }, TenantContext.get());
         return docs;
     }
 

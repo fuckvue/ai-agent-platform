@@ -71,7 +71,8 @@ public class OtaUpgradeTool implements AgentTool {
             return ToolOutcome.error("参数不完整");
         }
 
-        String taskId = "T" + System.currentTimeMillis();
+        String approval = com.kawa.ai.governance.ApprovalExecution.key();
+        String taskId = "T" + (approval == null ? java.util.UUID.randomUUID().toString() : approval);
         try {
             jdbc.update("INSERT INTO ota_task(task_id, vin, part_code, from_version, to_version, status, progress,"
                             + " fail_code, fail_reason, start_time, end_time) VALUES(?,?,?,?,?,?,?,?,?,?,?)",

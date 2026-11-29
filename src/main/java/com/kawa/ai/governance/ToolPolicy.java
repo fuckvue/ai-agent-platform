@@ -44,15 +44,4 @@ public class ToolPolicy {
         return level(role) >= level(tool.requiredRole());
     }
 
-    /** 这个工具调用是否需要人工审批 */
-    public boolean needsApproval(AgentTool tool, String role) {
-        if (!props.getGovernance().isEnabled()) {
-            return false;
-        }
-        // admin 可以免审批，方便运维
-        if (level(role) >= level("admin")) {
-            return false;
-        }
-        return props.getGovernance().isRequireApprovalForWrite() && tool.writeOperation();
-    }
 }

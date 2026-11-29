@@ -1,6 +1,7 @@
 package com.kawa.ai.mcp;
 
 import org.springframework.stereotype.Component;
+import com.kawa.ai.tenant.TenantContext;
 
 import java.time.Instant;
 import java.util.Map;
@@ -16,11 +17,17 @@ public class McpSessions {
 
     private static final long TTL_MILLIS = 2 * 60 * 60 * 1000L;
 
-    private final Map<String, Long> sessions = new ConcurrentHashMap<>();
+    @lombok.Value
+    private static class Session {
+        long createdAt;
+        String owner;
+    }
+
+    private final Map<String, Session> sessions = new ConcurrentHashMap<>();
 
     public String create() {
         String id = UUID.randomUUID().toString();
-        sessions.put(id, System.currentTimeMillis());
+        sessions.put(id, new Session(System.currentTimeMillis(), TenantContext.requestIdentity()));
         cleanup();
         return id;
     }
@@ -29,12 +36,13 @@ public class McpSessions {
         if (id == null) {
             return false;
         }
-        Long created = sessions.get(id);
-        return created != null && System.currentTimeMillis() - created < TTL_MILLIS;
+        Session session = sessions.get(id);
+        return session != null && TenantContext.requestIdentity().equals(session.owner)
+                && System.currentTimeMillis() - session.createdAt < TTL_MILLIS;
     }
 
     public void remove(String id) {
-        if (id != null) {
+        if (isValid(id)) {
             sessions.remove(id);
         }
     }
@@ -45,6 +53,6 @@ public class McpSessions {
 
     private void cleanup() {
         long now = Instant.now().toEpochMilli();
-        sessions.entrySet().removeIf(e -> now - e.getValue() > TTL_MILLIS);
+        sessions.entrySet().removeIf(e -> now - e.getValue().createdAt > TTL_MILLIS);
     }
 }

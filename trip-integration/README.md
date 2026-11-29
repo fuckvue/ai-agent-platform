@@ -102,3 +102,6 @@ java -jar trip-modules-server-comment-8040-1.0-SNAPSHOT.jar \
 不配的后果：列表能出，但「所属攻略/游记」列空着，日志有 `补标题失败 … Connection refused`。
 
 详细说明见原项目文档 `docs/评论管理.md`。
+## 审批下发去重
+
+旅游网关新增基于 MySQL 的下发登记。部署时先升级网关并执行建表脚本，再开放 AI 审批。详见 [P0 升级指南](../docs/P0升级.md)。

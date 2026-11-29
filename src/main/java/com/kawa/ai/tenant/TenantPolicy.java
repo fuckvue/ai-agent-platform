@@ -6,7 +6,7 @@ import java.util.HashMap;
 import java.util.Map;
 
 /**
- * 租户级策略：把「请求里的角色」和「租户允许的最高角色」取交集，再判断能不能写。
+ * 租户级策略：把「服务端身份的角色」和「租户允许的最高角色」取交集，再判断能不能写。
  */
 @Component
 public class TenantPolicy {
@@ -23,6 +23,11 @@ public class TenantPolicy {
 
     public TenantPolicy(TenantRepository tenants) {
         this.tenants = tenants;
+    }
+
+    public String chatRole(boolean demo) {
+        com.kawa.ai.auth.AuthUser user = com.kawa.ai.auth.AuthContext.get();
+        return effectiveRole(TenantContext.get(), demo || user == null ? "viewer" : user.getRole());
     }
 
     /** 实际生效的角色 = min(用户角色, 租户上限) */

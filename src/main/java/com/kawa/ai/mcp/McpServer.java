@@ -128,10 +128,20 @@ public class McpServer {
         return result;
     }
 
+    // MCP 不提供聊天审批上下文，仅开放逐项审查过的只读查询。
+    private static final java.util.Set<String> MCP_READ_TOOLS = new java.util.HashSet<>(Arrays.asList(
+            "query_fault_code", "search_ota_knowledge", "query_network_status", "ota_overview",
+            "query_ota_task", "get_vehicle_info", "list_documents", "read_document", "search_knowledge_base"));
+
+    private boolean exposed(AgentTool tool) {
+        return MCP_READ_TOOLS.contains(tool.name()) && !tool.writeOperation() && "viewer".equals(tool.requiredRole());
+    }
+
     private ObjectNode toolsList() {
         ObjectNode result = mapper.createObjectNode();
         ArrayNode arr = result.putArray("tools");
         for (AgentTool tool : tools.all()) {
+            if (!exposed(tool)) continue;
             ObjectNode t = arr.addObject();
             t.put("name", tool.name());
             t.put("description", tool.description());
@@ -143,6 +153,9 @@ public class McpServer {
     private ObjectNode toolsCall(JsonNode params) {
         String name = params.path("name").asText("");
         JsonNode args = params.has("arguments") ? params.get("arguments") : mapper.createObjectNode();
+        if (!tools.find(name).filter(this::exposed).isPresent()) {
+            throw new RpcError(-32602, "工具不可用");
+        }
         ToolOutcome outcome = tools.invoke(name, args);
 
         ObjectNode result = mapper.createObjectNode();

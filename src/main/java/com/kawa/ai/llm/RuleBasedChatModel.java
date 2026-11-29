@@ -66,7 +66,7 @@ public class RuleBasedChatModel implements ChatModel {
     private List<LlmToolCall> plan(String question) {
         List<LlmToolCall> calls = new ArrayList<>();
         String q = question == null ? "" : question.trim();
-        String domain = DomainRuntime.get() == null ? "" : DomainRuntime.get().trim().toLowerCase();
+        String domain = DomainRuntime.normalize(props.getDomain());
         if (q.isEmpty()) {
             q = "ota".equals(domain) ? "OTA 升级失败" : "文档内容";
         }
