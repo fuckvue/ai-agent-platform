@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+    <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
+    <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
+    <link href="/css/style.css" rel="stylesheet"/>
+    <script src="/assets/js/jquery.min.js"></script>
+    <title>马蜂窝管理系统 - 登录</title>
+    <style>
+        body { background: #f2f5f7; font-family: "Microsoft YaHei", Arial, sans-serif; }
+        .lg-box {
+            width: 360px; margin: 110px auto 0; background: #fff; border-radius: 8px;
+            box-shadow: 0 8px 30px rgba(0, 0, 0, .08); padding: 30px 28px 24px;
+        }
+        .lg-title { font-size: 20px; font-weight: 600; color: #333; text-align: center; margin-bottom: 6px; }
+        .lg-sub { font-size: 12px; color: #999; text-align: center; margin-bottom: 22px; }
+        .lg-input {
+            width: 100%; box-sizing: border-box; height: 38px; padding: 0 12px; margin-bottom: 12px;
+            border: 1px solid #dfe3e6; border-radius: 6px; font-size: 14px; outline: none;
+        }
+        .lg-input:focus { border-color: #ff9d00; }
+        .lg-btn {
+            width: 100%; height: 38px; border: none; border-radius: 6px; background: #ff9d00;
+            color: #fff; font-size: 15px; cursor: pointer; margin-top: 4px;
+        }
+        .lg-btn:disabled { background: #f5c86e; cursor: default; }
+        .lg-msg { color: #d9534f; font-size: 12px; height: 18px; text-align: center; margin-top: 10px; }
+        .lg-tip { font-size: 12px; color: #aaa; text-align: center; margin-top: 14px; line-height: 1.8; }
+    </style>
+</head>
+<body>
+<div class="lg-box">
+    <div class="lg-title">马蜂窝后台管理</div>
+    <div class="lg-sub">用运营端账号登录（账号来自用户库 user_info）</div>
+    <input class="lg-input" id="username" placeholder="手机号 / 用户名" autocomplete="username"/>
+    <input class="lg-input" id="password" type="password" placeholder="密码" autocomplete="current-password"/>
+    <button class="lg-btn" id="loginBtn">登 录</button>
+    <div class="lg-msg" id="msg"></div>
+    <div class="lg-tip">管理员（level ≥ 1000）可见用户管理<br/>运营（level ≥ 11）可审核/评论/增删内容</div>
+</div>
+<script>
+    var GATEWAY = 'http://localhost:9999';
+
+    // 不依赖第三方库，直接写 cookie
+    function setCookie(name, value, days) {
+        var d = new Date();
+        d.setTime(d.getTime() + days * 24 * 3600 * 1000);
+        document.cookie = name + '=' + encodeURIComponent(value) + ';path=/;expires=' + d.toUTCString();
+    }
+
+    function getCookie(name) {
+        var m = document.cookie.match(new RegExp('(^|;\\s*)' + name + '=([^;]*)'));
+        return m ? decodeURIComponent(m[2]) : '';
+    }
+
+    function doLogin() {
+        var u = $('#username').val().trim();
+        var p = $('#password').val();
+        var msg = $('#msg');
+        msg.text('');
+        if (!u || !p) { msg.text('请输入账号和密码'); return; }
+
+        $('#loginBtn').prop('disabled', true);
+        $.ajax({
+            url: GATEWAY + '/users/user/login',
+            type: 'POST',
+            data: {username: u, password: p},
+            dataType: 'json',
+            timeout: 8000,
+            success: function (d) {
+                $('#loginBtn').prop('disabled', false);
+                if (!d || d.code !== 200 || !d.data || !d.data.token) {
+                    msg.text((d && d.msg) || '账号或密码错误');
+                    return;
+                }
+                setCookie('token', d.data.token, 1);
+                setCookie('user', JSON.stringify(d.data.user || {}), 1);
+                location.href = '/index.html';
+            },
+            error: function () {
+                $('#loginBtn').prop('disabled', false);
+                msg.text('服务器离线，请先去 Docker 启动服务（docker compose up -d）');
+            }
+        });
+    }
+
+    $(function () {
+        $('#loginBtn').on('click', doLogin);
+        $('#password').on('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
+        var t = getCookie('token');
+        if (t && t !== 'token') { location.href = '/index.html'; }
+    });
+</script>
+</body>
+</html>

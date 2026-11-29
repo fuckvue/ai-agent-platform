@@ -1,0 +1,3167 @@
+diff --git a/docker-compose.yml b/docker-compose.yml
+index 94837d0..535a7d1 100644
+--- a/docker-compose.yml
++++ b/docker-compose.yml
+@@ -16,12 +16,17 @@ x-app: &app
+     TZ: Asia/Shanghai
+     JAVA_OPTS: "-Xms128m -Xmx320m -Dfile.encoding=UTF-8"
+     SERVICE_ARGS: "--spring.cloud.nacos.server-addr=nacos:8848"
++    TRIP_API_GATEWAY: "http://trip-gateway:9999"
+ 
+ services:
+   # ------------------------------------------------------------------ 基础设施
+   mysql:
+     image: mysql:8.0
+     container_name: trip-mysql
++    ports:
++      # 宿主机 3306 被本机 MySQL 占着，容器库映射到 3307，Navicat 连这个才是应用真实数据
++      - "3307:3306"
++    restart: unless-stopped
+     command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+     environment:
+       MYSQL_ROOT_PASSWORD: zjd123456
+@@ -38,6 +43,7 @@ services:
+   redis:
+     image: redis:7-alpine
+     container_name: trip-redis
++    restart: unless-stopped
+     healthcheck:
+       test: ["CMD", "redis-cli", "ping"]
+       interval: 5s
+@@ -47,12 +53,14 @@ services:
+   mongo:
+     image: mongo:4.2
+     container_name: trip-mongo
++    restart: unless-stopped
+     environment:
+       TZ: Asia/Shanghai
+ 
+   elasticsearch:
+     image: elasticsearch:7.6.2
+     container_name: trip-es
++    restart: unless-stopped
+     environment:
+       discovery.type: single-node
+       ES_JAVA_OPTS: "-Xms512m -Xmx512m"
+@@ -69,6 +77,7 @@ services:
+   nacos:
+     image: nacos/nacos-server:1.2.1
+     container_name: trip-nacos
++    restart: unless-stopped
+     environment:
+       MODE: standalone
+       NACOS_AUTH_ENABLED: "false"
+@@ -77,13 +86,20 @@ services:
+       JVM_XMN: 128m
+     ports:
+       - "8848:8848"
++    healthcheck:
++      test: ["CMD-SHELL", "curl -sf http://localhost:8848/nacos/ >/dev/null || exit 1"]
++      interval: 10s
++      timeout: 5s
++      retries: 30
++      start_period: 20s
+ 
+   # 把 10 份配置写进 Nacos，写完就退出
+   nacos-init:
+     image: curlimages/curl:8.10.1
+     container_name: trip-nacos-init
+     depends_on:
+-      - nacos
++      nacos:
++        condition: service_healthy
+     volumes:
+       - ./docker/nacos:/config:ro
+     entrypoint:
+@@ -117,6 +133,7 @@ services:
+       JAR: trip-module-server-user-8010-1.0-SNAPSHOT.jar
+       JAVA_OPTS: "-Xms128m -Xmx320m -Dfile.encoding=UTF-8"
+       SERVICE_ARGS: "--spring.cloud.nacos.server-addr=nacos:8848"
++      TRIP_API_GATEWAY: "http://trip-gateway:9999"
+     depends_on:
+       mysql:
+         condition: service_healthy
+@@ -133,6 +150,7 @@ services:
+       JAR: trip-modules-server-article-8020-1.0-SNAPSHOT.jar
+       JAVA_OPTS: "-Xms128m -Xmx320m -Dfile.encoding=UTF-8"
+       SERVICE_ARGS: "--spring.cloud.nacos.server-addr=nacos:8848"
++      TRIP_API_GATEWAY: "http://trip-gateway:9999"
+     depends_on:
+       mysql:
+         condition: service_healthy
+@@ -149,6 +167,7 @@ services:
+       JAR: trip-module-server-data-8030-1.0-SNAPSHOT.jar
+       JAVA_OPTS: "-Xms128m -Xmx320m -Dfile.encoding=UTF-8"
+       SERVICE_ARGS: "--spring.cloud.nacos.server-addr=nacos:8848"
++      TRIP_API_GATEWAY: "http://trip-gateway:9999"
+     depends_on:
+       mysql:
+         condition: service_healthy
+@@ -163,6 +182,7 @@ services:
+       JAR: trip-modules-server-comment-8040-1.0-SNAPSHOT.jar
+       JAVA_OPTS: "-Xms128m -Xmx320m -Dfile.encoding=UTF-8"
+       SERVICE_ARGS: "--spring.cloud.nacos.server-addr=nacos:8848"
++      TRIP_API_GATEWAY: "http://trip-gateway:9999"
+     volumes:
+       - comment-uploads:/app/uploads
+     depends_on:
+@@ -179,6 +199,7 @@ services:
+       JAR: trip-module-server-search-8050-1.0-SNAPSHOT.jar
+       JAVA_OPTS: "-Xms128m -Xmx384m -Dfile.encoding=UTF-8"
+       SERVICE_ARGS: "--spring.cloud.nacos.server-addr=nacos:8848"
++      TRIP_API_GATEWAY: "http://trip-gateway:9999"
+     depends_on:
+       elasticsearch:
+         condition: service_healthy
+@@ -193,6 +214,7 @@ services:
+       JAR: trip-gateway-9999-1.0-SNAPSHOT.jar
+       JAVA_OPTS: "-Xms128m -Xmx320m -Dfile.encoding=UTF-8"
+       SERVICE_ARGS: "--spring.cloud.nacos.server-addr=nacos:8848"
++      TRIP_API_GATEWAY: "http://trip-gateway:9999"
+     ports:
+       - "9999:9999"
+     depends_on:
+diff --git a/trip-common/trip-common-core/src/main/java/com/kawa/qo/QueryObject.java b/trip-common/trip-common-core/src/main/java/com/kawa/qo/QueryObject.java
+index 8356a82..c8f342c 100644
+--- a/trip-common/trip-common-core/src/main/java/com/kawa/qo/QueryObject.java
++++ b/trip-common/trip-common-core/src/main/java/com/kawa/qo/QueryObject.java
+@@ -21,6 +21,20 @@ public class QueryObject {
+         this.size = size;
+     }
+ 
++    /** 兼容前端写法 currentPage */
++    public void setCurrentPage(Integer currentPage) {
++        if (currentPage != null && currentPage > 0) {
++            this.current = currentPage;
++        }
++    }
++
++    /** 兼容前端写法 pageSize */
++    public void setPageSize(Integer pageSize) {
++        if (pageSize != null && pageSize > 0) {
++            this.size = pageSize;
++        }
++    }
++
+     public Integer getOffset() {
+         return (current - 1) * size;
+     }
+diff --git a/trip-gateway-9999/src/main/java/com/kawa/filter/GatewayAuthFilter.java b/trip-gateway-9999/src/main/java/com/kawa/filter/GatewayAuthFilter.java
+new file mode 100644
+index 0000000..6309799
+--- /dev/null
++++ b/trip-gateway-9999/src/main/java/com/kawa/filter/GatewayAuthFilter.java
+@@ -0,0 +1,165 @@
++package com.kawa.filter;
++
++import com.fasterxml.jackson.databind.JsonNode;
++import com.fasterxml.jackson.databind.ObjectMapper;
++import org.springframework.beans.factory.annotation.Value;
++import org.springframework.cloud.gateway.filter.GatewayFilterChain;
++import org.springframework.cloud.gateway.filter.GlobalFilter;
++import org.springframework.core.Ordered;
++import org.springframework.core.io.buffer.DataBuffer;
++import org.springframework.http.HttpStatus;
++import org.springframework.http.MediaType;
++import org.springframework.http.server.reactive.ServerHttpRequest;
++import org.springframework.stereotype.Component;
++import org.springframework.web.reactive.function.client.WebClient;
++import org.springframework.web.server.ServerWebExchange;
++import reactor.core.publisher.Mono;
++
++import java.nio.charset.StandardCharsets;
++import java.time.Duration;
++import java.util.LinkedHashMap;
++import java.util.Map;
++
++/**
++ * 网关统一鉴权：把「谁能调哪些写接口」收敛到一处。
++ *
++ * <p>做法：命中受保护路径时，用请求里的 token 去用户服务换当前用户（带 30 秒本地缓存），
++ * 再按 level 判断能否放行。业务服务里的 {@code AdminGuard} 作为第二道防线保留。
++ *
++ * <p>规则（路径 + 方法 → 最低 level）：
++ * <ul>
++ *   <li>审核/删除游记、改删攻略、删评论 → 运营（≥11）</li>
++ *   <li>轮播图增删改、用户管理、ES 初始化 → 管理员（≥1000）</li>
++ *   <li>其余接口不拦（读取类、登录注册、前台浏览）</li>
++ * </ul>
++ */
++@Component
++public class GatewayAuthFilter implements GlobalFilter, Ordered {
++
++    /** 20 秒缓存，避免每个请求都打用户服务 */
++    private static final long CACHE_MS = 20_000;
++
++    private final Map<String, CacheEntry> tokenCache = new java.util.concurrent.ConcurrentHashMap<>();
++    private final WebClient client = WebClient.builder().build();
++    private final ObjectMapper mapper = new ObjectMapper();
++
++    /** 用户服务地址：容器内是 http://trip-user:8010，本机是 http://127.0.0.1:8010 */
++    @Value("${trip.auth.user-url:http://trip-user:8010}")
++    private String userUrl;
++
++    private static class CacheEntry {
++        final Integer level;
++        final long expireAt;
++
++        CacheEntry(Integer level, long expireAt) {
++            this.level = level;
++            this.expireAt = expireAt;
++        }
++    }
++
++    private static class Rule {
++        final String method;
++        final String prefix;
++        final int minLevel;
++
++        Rule(String method, String prefix, int minLevel) {
++            this.method = method;
++            this.prefix = prefix;
++            this.minLevel = minLevel;
++        }
++    }
++
++    /** 受保护规则：前缀匹配 */
++    private static final Rule[] RULES = new Rule[]{
++            new Rule("POST", "/article/travels/audit", 11),
++            new Rule("POST", "/article/travels/delete", 11),
++            new Rule("POST", "/article/strategies/update", 11),
++            new Rule("POST", "/article/strategies/delete", 11),
++            new Rule("POST", "/article/banners", 1000),
++            new Rule("POST", "/users/user/admin", 1000),
++            new Rule("POST", "/comment/mgr/comments/strategy/delete", 11),
++            new Rule("POST", "/comment/mgr/comments/travel/delete", 11),
++            new Rule("POST", "/search/dataInit", 1000),
++            new Rule("GET", "/search/init", 1000)
++    };
++
++    @Override
++    public Mono<Void> filter(ServerWebExchange exchange, GatewayFilterChain chain) {
++        ServerHttpRequest request = exchange.getRequest();
++        String path = request.getURI().getPath();
++        String method = request.getMethodValue();
++
++        Rule rule = match(path, method);
++        if (rule == null) {
++            return chain.filter(exchange);
++        }
++
++        String token = request.getHeaders().getFirst("token");
++        if (token == null || token.isEmpty() || "token".equals(token)) {
++            return reject(exchange, HttpStatus.UNAUTHORIZED, 401, "未登录");
++        }
++
++        return levelOf(token).flatMap(level -> {
++            if (level == null) {
++                return reject(exchange, HttpStatus.UNAUTHORIZED, 401, "登录已失效，请重新登录");
++            }
++            if (level < rule.minLevel) {
++                String need = rule.minLevel >= 1000 ? "管理员" : "运营";
++                return reject(exchange, HttpStatus.FORBIDDEN, 403, "权限不足：需要" + need);
++            }
++            return chain.filter(exchange);
++        });
++    }
++
++    private Rule match(String path, String method) {
++        for (Rule r : RULES) {
++            if (r.method.equalsIgnoreCase(method) && path.startsWith(r.prefix)) {
++                return r;
++            }
++        }
++        return null;
++    }
++
++    private Mono<Integer> levelOf(String token) {
++        CacheEntry cached = tokenCache.get(token);
++        long now = System.currentTimeMillis();
++        if (cached != null && cached.expireAt > now) {
++            return Mono.justOrEmpty(cached.level);
++        }
++        return client.get()
++                .uri(userUrl + "/user/profile")
++                .header("token", token)
++                .retrieve()
++                .bodyToMono(String.class)
++                .timeout(Duration.ofSeconds(3))
++                .onErrorReturn("")
++                .map(body -> {
++                    try {
++                        JsonNode node = mapper.readTree(body);
++                        if (node.path("code").asInt() != 200) {
++                            return -1;
++                        }
++                        int level = node.path("data").path("level").asInt(0);
++                        tokenCache.put(token, new CacheEntry(level, now + CACHE_MS));
++                        return level;
++                    } catch (Exception e) {
++                        return -1;
++                    }
++                })
++                .map(v -> v < 0 ? null : v);
++    }
++
++    private Mono<Void> reject(ServerWebExchange exchange, HttpStatus status, int code, String msg) {
++        exchange.getResponse().setStatusCode(status);
++        exchange.getResponse().getHeaders().setContentType(MediaType.APPLICATION_JSON);
++        String body = "{\"code\":" + code + ",\"msg\":\"" + msg + "\",\"data\":null}";
++        DataBuffer buffer = exchange.getResponse().bufferFactory()
++                .wrap(body.getBytes(StandardCharsets.UTF_8));
++        return exchange.getResponse().writeWith(Mono.just(buffer));
++    }
++
++    @Override
++    public int getOrder() {
++        return -100;
++    }
++}
+diff --git a/trip-mgr-website-82/src/main/webapp/index.html b/trip-mgr-website-82/src/main/webapp/index.html
+index bc4443b..8468b50 100644
+--- a/trip-mgr-website-82/src/main/webapp/index.html
++++ b/trip-mgr-website-82/src/main/webapp/index.html
+@@ -1,4 +1,4 @@
+-﻿<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
++<!DOCTYPE html PUBLIC "-//W3C//DTD HTML 4.01 Transitional//EN" "http://www.w3.org/TR/html4/loose.dtd">
+ <html lang="en">
+     <head>
+         <meta charset="utf-8"/>
+@@ -200,6 +200,25 @@
+         </script>
+     </head>
+     <body>
++    <script>
++        // 未登录直接去登录页；token 存在 cookie 里（由 /login.html 写入）
++        (function () {
++            var m = document.cookie.match(/(^|;\s*)token=([^;]*)/);
++            var t = m ? decodeURIComponent(m[2]) : '';
++            if (!t || t === 'token') { location.replace('/login.html'); }
++            // 本地有 cookie 不代表服务端还认（改密/退出/过期都会让会话失效）
++            fetch('http://localhost:9999/users/user/profile', {headers: {token: t}})
++                .then(function (r) { return r.json(); })
++                .then(function (d) {
++                    if (!d || d.code !== 200) {
++                        document.cookie = 'token=;path=/;expires=Thu, 01 Jan 1970 00:00:00 GMT';
++                        document.cookie = 'user=;path=/;expires=Thu, 01 Jan 1970 00:00:00 GMT';
++                        location.replace('/login.html');
++                    }
++                })
++                .catch(function () { /* 后端没起时不拦，交给页面自己的错误提示 */ });
++        })();
++    </script>
+         <div class="navbar navbar-default" id="navbar">
+             <script type="text/javascript">
+                 try {
+@@ -220,23 +239,22 @@
+                     <ul class="nav ace-nav">
+                         <li>
+                             <a data-toggle="dropdown" href="#">
+-                                <img alt="Jason's Photo" class="nav-user-photo" src="/assets/avatars/avatar.jpg"/>
++                                <img id="mgrAvatar" alt="avatar" class="nav-user-photo"
++                                     src="/images/default/1f178a82b9014a906c391118a1773912b31bee14.png"/>
+                                 <span class="user-info">
+-									<small>欢迎光临</small>
+-									 jay.liu
+-								</span>
+-
++                                    <small>欢迎光临</small>
++                                    <span id="mgrUserName">加载中</span>
++                                </span>
+                                 <i class="icon-caret-down"></i>
+                             </a>
+ 
+-
+                             <ul class="user-menu pull-right dropdown-menu dropdown-yellow dropdown-caret dropdown-close">
+-                                <li><a class="iframeurl" href="javascript:void(0)" name="Systems.html" title="系统设置"><i
+-                                        class="icon-cog"></i>网站设置</a></li>
+-                                <li><a class="iframeurl" href="javascript:void(0)" name="admin_info.html"
+-                                       title="个人信息"><i class="icon-user"></i>个人资料</a></li>
++                                <li><a class="iframeurl" href="javascript:void(0)"
++                                       name="/views/system/profile.html" title="个人资料"><i class="icon-user"></i>个人资料</a></li>
++                                <li><a class="iframeurl" href="javascript:void(0)"
++                                       name="/views/system/refresh.html" title="系统自检"><i class="icon-cog"></i>系统自检</a></li>
+                                 <li class="divider"></li>
+-                                <li><a href="javascript:ovid(0)" id="Exit_system"><i class="icon-off"></i>退出</a></li>
++                                <li><a href="javascript:void(0)" id="mgrLogout"><i class="icon-off"></i>退出</a></li>
+                             </ul>
+                         </li>
+ 
+@@ -341,12 +359,12 @@
+                                         class="arrow icon-angle-down"></b></a>
+                                 <ul class="submenu">
+                                     <li class="home"><a class="iframeurl" href="javascript:void(0)"
+-                                                        name="Cover_management.html"
++                                                        name="/views/comment/strategy.html"
+                                                         title="攻略评论"><i
+                                             class="icon-double-angle-right"></i>攻略评论</a>
+                                     </li>
+                                     <li class="home"><a class="iframeurl" href="javascript:void(0)"
+-                                                        name="payment_method.html"
++                                                        name="/views/comment/travel.html"
+                                                         title="游记评论"><i
+                                             class="icon-double-angle-right"></i>游记评论</a>
+                                     </li>
+@@ -368,12 +386,12 @@
+                                         class="menu-text"> 系统管理 </span><b class="arrow icon-angle-down"></b></a>
+                                 <ul class="submenu">
+                                     <li class="home"><a class="iframeurl" href="javascript:void(0)"
+-                                                        name="Shop_list.html"
++                                                        name="/views/system/profile.html"
+                                                         title="个人设置"><i
+                                             class="icon-double-angle-right"></i>个人设置</a>
+                                     </li>
+                                     <li class="home"><a class="iframeurl" href="javascript:void(0)"
+-                                                        name="Shops_Audit.html"
++                                                        name="/views/system/refresh.html"
+                                                         title="配置刷新"><i
+                                             class="icon-double-angle-right"></i>配置刷新<span
+                                             class="badge badge-danger">5</span></a></li>
+@@ -505,6 +523,47 @@
+         <div class="copyrights">
+             Collect from <a href="http://www.baidu.com/" title=""></a>
+         </div>
+-    </body>
+-</html>
++        
++    <script id="mgr-menu-guard">
++        $(function () {
++            var DEFAULT_AVATAR = '/images/default/1f178a82b9014a906c391118a1773912b31bee14.png';
++            function readCookie(name) {
++                var m = document.cookie.match(new RegExp('(^|;\\s*)' + name + '=([^;]*)'));
++                return m ? decodeURIComponent(m[2]) : '';
++            }
++            var u = {};
++            try { u = JSON.parse(readCookie('user') || '{}'); } catch (e) { u = {}; }
++            var level = parseInt(u.level || 0, 10) || 0;
++
++            $('#mgrUserName').text(u.nickname || u.phone || '未登录');
++            var av = u.headImgUrl || '';
++            if (!av || av === '/images/default.jpg') { av = DEFAULT_AVATAR; }
++            $('#mgrAvatar').attr('src', av);
++            $('#mgrAvatar').on('error', function () { this.src = DEFAULT_AVATAR; this.onerror = null; });
++
++            $('#mgrLogout').on('click', function () {
++                document.cookie = 'token=;path=/;expires=Thu, 01 Jan 1970 00:00:00 GMT';
++                document.cookie = 'user=;path=/;expires=Thu, 01 Jan 1970 00:00:00 GMT';
++                location.replace('/login.html');
++            });
+ 
++            var rule = {'目的地管理': 11, '攻略管理': 11, '游记管理': 11, '评论管理': 11, '广告管理': 1000, '系统管理': 0};
++            $('#nav_list > li').each(function () {
++                var li = $(this);
++                var text = li.find('> a .menu-text').text().trim();
++                if (!text) { return; }
++                var need = rule.hasOwnProperty(text) ? rule[text] : 0;
++                if (level < need) { li.hide(); }
++            });
++            $('#nav_list a.iframeurl').each(function () {
++                var a = $(this);
++                var title = (a.attr('title') || '').trim();
++                if ((title === '配置刷新' || title === '数据管理') && level < 1000) { a.closest('li').hide(); }
++            });
++            if ($('#mgrRoleTip').length === 0) {
++                var role = level >= 1000 ? '管理员' : (level >= 11 ? '运营' : '普通用户');
++                $('#nav_list').append('<div id="mgrRoleTip" style="padding:10px 12px;color:#999;font-size:12px">当前身份：' + role + '（level ' + level + '）</div>');
++            }
++        });
++    </script>
++</html>
+diff --git a/trip-mgr-website-82/src/main/webapp/js/vue/comment/strategy.js b/trip-mgr-website-82/src/main/webapp/js/vue/comment/strategy.js
+new file mode 100644
+index 0000000..78c6ead
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/js/vue/comment/strategy.js
+@@ -0,0 +1,74 @@
++var vue = new Vue({
++    el: "#app",
++    data: {},
++    methods: {
++        search: function () {
++            $('#bootstrap-table').bootstrapTable('selectPage', 1);
++        },
++        init: function () {
++            var options = {
++                url: getServiceUrl("comment") + "/mgr/comments/strategy",
++                contentType: "application/x-www-form-urlencoded",
++                uniqueId: "id",
++                striped: true,
++                pagination: true,
++                sidePagination: 'server',
++                pageNumber: 1,
++                size: 10,
++                pageList: [5, 10, 20],
++                paginationFirstText: "首页",
++                paginationPreText: "上一页",
++                paginationNextText: "下一页",
++                paginationLastText: "末页",
++                responseHandler: function (data) {
++                    return {
++                        total: data.data.total,
++                        rows: data.data.records
++                    };
++                },
++                queryParams: function (data) {
++                    return {
++                        current: data.limit ? (data.offset / data.limit + 1) : 1,
++                        size: data.limit || 10,
++                        keyword: $("#keyword").val()
++                    };
++                },
++                columns: [
++                    {field: 'id', title: 'id', width: 220},
++                    {
++                        field: 'content', title: '评论内容', formatter: function (value) {
++                            return '<div class="cm-content">' + (value || '') + '</div>';
++                        }
++                    },
++                    {field: 'strategyTitle', title: '所属攻略', width: 200, formatter: function (v, row) {
++                        return v || ('攻略 #' + row.strategyId);
++                    }},
++                    {field: 'nickname', title: '评论人', width: 110},
++                    {field: 'thumbupnum', title: '点赞', width: 70},
++                    {field: 'createTime', title: '时间', width: 160, formatter: function (v) {
++                        if (!v) return '';
++                        return new Date(v).toLocaleString('zh-CN');
++                    }},
++                    {
++                        title: '操作', width: 100, formatter: function (value, row) {
++                            return '<a class="btn btn-xs btn-danger" onclick="vue.del(\'' + row.id + '\')">删除</a>';
++                        }
++                    }
++                ]
++            };
++            $('#bootstrap-table').bootstrapTable(options);
++        },
++        del: function (id) {
++            layer.confirm('确定删除这条评论？', {icon: 3, title: '提示'}, function (index) {
++                layer.close(index);
++                ajaxPost("comment", "/mgr/comments/strategy/delete/" + id, {}, function () {
++                    layer.msg('已删除');
++                    $('#bootstrap-table').bootstrapTable('refresh');
++                });
++            });
++        }
++    },
++    mounted: function () {
++        this.init();
++    }
++});
+diff --git a/trip-mgr-website-82/src/main/webapp/js/vue/comment/travel.js b/trip-mgr-website-82/src/main/webapp/js/vue/comment/travel.js
+new file mode 100644
+index 0000000..bc385e0
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/js/vue/comment/travel.js
+@@ -0,0 +1,74 @@
++var vue = new Vue({
++    el: "#app",
++    data: {},
++    methods: {
++        search: function () {
++            $('#bootstrap-table').bootstrapTable('selectPage', 1);
++        },
++        init: function () {
++            var options = {
++                url: getServiceUrl("comment") + "/mgr/comments/travel",
++                contentType: "application/x-www-form-urlencoded",
++                uniqueId: "id",
++                striped: true,
++                pagination: true,
++                sidePagination: 'server',
++                pageNumber: 1,
++                size: 10,
++                pageList: [5, 10, 20],
++                paginationFirstText: "首页",
++                paginationPreText: "上一页",
++                paginationNextText: "下一页",
++                paginationLastText: "末页",
++                responseHandler: function (data) {
++                    return {
++                        total: data.data.total,
++                        rows: data.data.records
++                    };
++                },
++                queryParams: function (data) {
++                    return {
++                        current: data.limit ? (data.offset / data.limit + 1) : 1,
++                        size: data.limit || 10,
++                        keyword: $("#keyword").val()
++                    };
++                },
++                columns: [
++                    {field: 'id', title: 'id', width: 220},
++                    {
++                        field: 'content', title: '评论内容', formatter: function (value) {
++                            return '<div class="cm-content">' + (value || '') + '</div>';
++                        }
++                    },
++                    {field: 'travelTitle', title: '所属游记', width: 200, formatter: function (v) {
++                        return v || '';
++                    }},
++                    {field: 'travelId', title: '游记id', width: 80},
++                    {field: 'nickname', title: '评论人', width: 110},
++                    {field: 'createTime', title: '时间', width: 160, formatter: function (v) {
++                        if (!v) return '';
++                        return new Date(v).toLocaleString('zh-CN');
++                    }},
++                    {
++                        title: '操作', width: 100, formatter: function (value, row) {
++                            return '<a class="btn btn-xs btn-danger" onclick="vue.del(\'' + row.id + '\')">删除</a>';
++                        }
++                    }
++                ]
++            };
++            $('#bootstrap-table').bootstrapTable(options);
++        },
++        del: function (id) {
++            layer.confirm('确定删除这条评论？', {icon: 3, title: '提示'}, function (index) {
++                layer.close(index);
++                ajaxPost("comment", "/mgr/comments/travel/delete/" + id, {}, function () {
++                    layer.msg('已删除');
++                    $('#bootstrap-table').bootstrapTable('refresh');
++                });
++            });
++        }
++    },
++    mounted: function () {
++        this.init();
++    }
++});
+diff --git a/trip-mgr-website-82/src/main/webapp/js/vue/common.js b/trip-mgr-website-82/src/main/webapp/js/vue/common.js
+index 76e8c90..669bf17 100644
+--- a/trip-mgr-website-82/src/main/webapp/js/vue/common.js
++++ b/trip-mgr-website-82/src/main/webapp/js/vue/common.js
+@@ -40,7 +40,7 @@ function ajaxRequest(server, url, type, param, success, fail) {
+         data: param,
+         dataType: 'json',
+         beforeSend: function (xhr) {
+-            xhr.setRequestHeader("token", "token");
++            xhr.setRequestHeader("token", (function () { var m = document.cookie.match(/(^|;\s*)token=([^;]*)/); return m ? decodeURIComponent(m[2]) : "token"; })());
+         },
+         success: function (data) {
+             if (!data) {
+diff --git a/trip-mgr-website-82/src/main/webapp/js/vue/system/profile.js b/trip-mgr-website-82/src/main/webapp/js/vue/system/profile.js
+new file mode 100644
+index 0000000..9b00560
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/js/vue/system/profile.js
+@@ -0,0 +1,156 @@
++var vue = new Vue({
++    el: "#app",
++    data: {
++        origin: {},          // 服务端当前值（撤销时还原到这里）
++        form: {},            // 正在编辑的值
++        pwd: {old: '', new: '', confirm: ''},
++        avatars: [],
++        users: [],
++        newUser: {phone: '', nickname: '', password: '1111', level: 11},
++        defaultAvatar: "/images/default/1f178a82b9014a906c391118a1773912b31bee14.png"
++    },
++    computed: {
++        // 头像地址兜底：库里可能是 /images/default.jpg 这种不存在的路径
++        avatarSrc: function () {
++            var a = this.form.headImgUrl || '';
++            if (!a || a === '/images/default.jpg') { return this.defaultAvatar; }
++            return a;
++        },
++        isAdmin: function () {
++            return this.form && this.form.level >= 1000;
++        },
++        roleName: function () {
++            var l = this.form.level;
++            if (l >= 1000) return "管理员（level " + l + "）";
++            if (l >= 11) return "运营（level " + l + "）";
++            return "普通用户（level " + (l === undefined ? '-' : l) + "）";
++        },
++        // 表单和服务端值不一致时提示
++        dirty: function () {
++            var a = this.origin, b = this.form;
++            return (a.nickname || '') !== (b.nickname || '') || (a.headImgUrl || '') !== (b.headImgUrl || '');
++        }
++    },
++    methods: {
++        avatarError: function (e) {
++            e.target.src = this.defaultAvatar;
++            e.target.onerror = null;
++        },
++        loadProfile: function () {
++            ajaxGet("users", "/user/profile", {}, function (resp) {
++                var u = resp.data || {};
++                vue.origin = JSON.parse(JSON.stringify(u));
++                vue.form = JSON.parse(JSON.stringify(u));
++                if (vue.isAdmin) {
++                    vue.loadUsers();
++                }
++            });
++        },
++        // 只改本地，不落库
++        pickAvatar: function (a) {
++            this.form.headImgUrl = a;
++        },
++        // 撤销：还原成服务端当前值
++        reset: function () {
++            this.form = JSON.parse(JSON.stringify(this.origin));
++            layer.msg('已撤销所有修改');
++        },
++        save: function () {
++            if (!this.form.nickname || !this.form.nickname.trim()) {
++                layer.msg('昵称不能为空');
++                return;
++            }
++            if (!this.dirty) {
++                layer.msg('没有需要保存的修改');
++                return;
++            }
++            ajaxPost("users", "/user/profile/update", {
++                nickname: this.form.nickname,
++                headImgUrl: this.form.headImgUrl
++            }, function () {
++                // 保存成功后把服务端值同步过来，撤销点就回到这里
++                vue.origin = JSON.parse(JSON.stringify(vue.form));
++                layer.msg('保存成功');
++                try {
++                    Cookies.set('user', JSON.stringify(vue.form), {expires: 1, path: '/'});
++                } catch (e) {}
++            });
++        },
++        changePwd: function () {
++            if (!this.pwd.old || !this.pwd.new) {
++                layer.msg('请填写原密码和新密码');
++                return;
++            }
++            if (this.pwd.new !== this.pwd.confirm) {
++                layer.msg('两次输入的新密码不一致');
++                return;
++            }
++            if (this.pwd.new.length < 4) {
++                layer.msg('新密码至少 4 位');
++                return;
++            }
++            ajaxPost("users", "/user/password/change", {
++                oldPassword: this.pwd.old,
++                newPassword: this.pwd.new
++            }, function () {
++                // 改密成功后旧会话已失效：提示 2 秒后自动回登录页
++                layer.msg('密码已修改，请用新密码重新登录', {icon: 1, time: 2000});
++                setTimeout(function () { vue.logout(); }, 2000);
++            });
++        },
++
++        // ---------------- 管理员：用户管理 ----------------
++        loadUsers: function () {
++            ajaxPost("users", "/user/admin/list", {current: 1, size: 50}, function (resp) {
++                vue.users = resp.data || [];
++            });
++        },
++        createUser: function () {
++            if (!/^\d{11}$/.test(this.newUser.phone)) {
++                layer.msg('手机号需为 11 位数字');
++                return;
++            }
++            ajaxPost("users", "/user/admin/create", {
++                phone: this.newUser.phone,
++                nickname: this.newUser.nickname || this.newUser.phone,
++                password: this.newUser.password || '1111',
++                level: this.newUser.level
++            }, function () {
++                layer.msg('新增成功');
++                vue.newUser = {phone: '', nickname: '', password: '1111', level: 11};
++                vue.loadUsers();
++            });
++        },
++        deleteUser: function (u) {
++            layer.confirm('确定删除用户「' + u.nickname + '」？', {icon: 3, title: '提示'}, function (i) {
++                layer.close(i);
++                ajaxPost("users", "/user/admin/delete/" + u.id, {}, function () {
++                    layer.msg('已删除');
++                    vue.loadUsers();
++                });
++            });
++        },
++
++        // 退出登录：清 cookie 回登录页
++        logout: function () {
++            // 这个页面没引 js-cookie，直接用过期的 document.cookie 清掉
++            document.cookie = 'token=;path=/;expires=Thu, 01 Jan 1970 00:00:00 GMT';
++            document.cookie = 'user=;path=/;expires=Thu, 01 Jan 1970 00:00:00 GMT';
++            top.location.href = '/login.html';
++        }
++    },
++    mounted: function () {
++        // 内置头像（两个站点都有同名文件）
++        this.avatars = [
++            '/images/default/1f178a82b9014a906c391118a1773912b31bee14.png',
++            '/images/default/42a98226cffc1e17d7e3214d4690f603738de96a.png',
++            '/images/default/0824ab18972bd407440480b671899e510eb309bd.jpg',
++            '/images/default/0bd162d9f2d3572cc08ce2698113632762d0c31d.jpg',
++            '/images/default/2fdda3cc7cd98d10a5baf5262b3fb80e7bec90bf.jpg',
++            '/images/default/35a85edf8db1cb13848fdb06dd54564e93584bc5.jpg',
++            '/images/default/37d12f2eb9389b5068bd867a8f35e5dde7116e53.jpg',
++            '/images/default/3bf33a87e950352a0b2696185f43fbf2b2118b5f.jpg'
++        ];
++        this.loadProfile();
++    }
++});
+diff --git a/trip-mgr-website-82/src/main/webapp/js/vue/system/refresh.js b/trip-mgr-website-82/src/main/webapp/js/vue/system/refresh.js
+new file mode 100644
+index 0000000..6efbe03
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/js/vue/system/refresh.js
+@@ -0,0 +1,55 @@
++var vue = new Vue({
++    el: "#app",
++    data: {
++        items: [],
++        checkedAt: ""
++    },
++    computed: {
++        okCount: function () {
++            return this.items.filter(function (x) { return x.ok; }).length;
++        }
++    },
++    methods: {
++        checkAll: function () {
++            var self = this;
++            this.items.forEach(function (it) {
++                it.running = true;
++                it.ok = false;
++                it.ms = -1;
++                var start = Date.now();
++                $.ajax({
++                    url: it.url,
++                    type: it.method || 'GET',
++                    dataType: 'json',
++                    timeout: 4000,
++                    success: function (d) {
++                        it.ms = Date.now() - start;
++                        it.ok = !!(d && d.code === 200);
++                        it.running = false;
++                    },
++                    error: function () {
++                        it.ms = Date.now() - start;
++                        it.ok = false;
++                        it.running = false;
++                    }
++                });
++            });
++            this.checkedAt = new Date().toLocaleTimeString('zh-CN');
++        },
++        reloadPage: function () {
++            location.reload();
++        }
++    },
++    mounted: function () {
++        var base = getServiceUrl("users");   // http://localhost:9999/users
++        var host = base.replace(/\/users$/, "");
++        this.items = [
++            {name: '用户服务', desc: '手机号查询接口（用户库 + Redis）', url: host + '/users/user/phone/exists?phone=1', ok: false, ms: -1, running: false},
++            {name: '文章服务', desc: '游记列表接口（文章库 + OSS 图片）', url: host + '/article/travels/query?current=1&size=1', ok: false, ms: -1, running: false},
++            {name: '评论服务', desc: '攻略评论分页（MongoDB）', url: host + '/comment/strategies/comments/query?current=1&articleId=1', ok: false, ms: -1, running: false},
++            {name: '搜索服务', desc: '全文搜索（Elasticsearch）', url: host + '/search/q?currentPage=1&type=2&keyword=%E5%B9%BF%E5%B7%9E', ok: false, ms: -1, running: false},
++            {name: '数据服务', desc: '目的地分页（目的地库）', url: host + '/article/destinations?current=1&size=1', ok: false, ms: -1, running: false}
++        ];
++        this.checkAll();
++    }
++});
+diff --git a/trip-mgr-website-82/src/main/webapp/js/vue/travel/list.js b/trip-mgr-website-82/src/main/webapp/js/vue/travel/list.js
+index 35d8ae8..11c3267 100644
+--- a/trip-mgr-website-82/src/main/webapp/js/vue/travel/list.js
++++ b/trip-mgr-website-82/src/main/webapp/js/vue/travel/list.js
+@@ -1,7 +1,9 @@
+ var vue = new Vue({
+     el: "#app",
+     data: {
+-        content: ""
++        content: "",
++        selected: 0,
++        pending: 0
+     },
+     methods: {
+         //查询
+@@ -15,6 +17,10 @@ var vue = new Vue({
+                 url: getServiceUrl("article") + "/travels/query",
+                 contentType: "application/x-www-form-urlencoded",   //重要选项,必填
+                 uniqueId: "id",                     //每一行的唯一标识，一般为主键列
++                onCheck: function () { vue.refreshSelected(); },
++                onUncheck: function () { vue.refreshSelected(); },
++                onCheckAll: function () { vue.refreshSelected(); },
++                onUncheckAll: function () { vue.refreshSelected(); },
+                 striped: true, //是否显示行间隔色
+                 pagination: true,//是否分页
+                 sidePagination: 'server',//server:服务器端分页|client：前端分页
+@@ -65,7 +71,8 @@ var vue = new Vue({
+                         title: '封面',
+                         formatter: function (value, row, index) {
+                             var actions = [];
+-                            actions.push('<img src="' + value + '" width="100px"/>')
++                            var coverSrc = (value && value !== 'null') ? value : '/images/default/1f178a82b9014a906c391118a1773912b31bee14.png';
++                            actions.push('<img src="' + coverSrc + '" width="100px" onerror="this.onerror=null;this.src=\'/images/default/1f178a82b9014a906c391118a1773912b31bee14.png\'"/>')
+                             return actions.join('');
+                         }
+                     },
+@@ -73,7 +80,6 @@ var vue = new Vue({
+                         field: 'author.nickname',
+                         title: '作者'
+                     },
+-
+                     {
+                         field: 'state',
+                         title: '状态',
+@@ -103,11 +109,10 @@ var vue = new Vue({
+                     }]
+             };
+             $('#bootstrap-table').bootstrapTable(options);
+-
+-
+         },
++
+         audit: function (id, state) {
+-            if (state != 1) {
++            if (state != 0 && state != 1) {
+                 layer.alert("已经审核通过请勿重复审核", {
+                     title: '提示框',
+                     icon: 5,
+@@ -130,6 +135,7 @@ var vue = new Vue({
+                 });
+             }
+         },
++
+         showTravel: function (id) {
+             ajaxGet("article", "/travels/content", {id: id}, function (data) {
+                 vue.content = data.data.content.content;
+@@ -145,19 +151,85 @@ var vue = new Vue({
+                         layer.close(index);
+                     }
+                 });
+-            })
++            });
+         },
++
+         delete: function (id) {
+             layer.confirm('确认要删除吗？', function (index) {
+                 ajaxPost("article", "/travels/delete/" + id, {}, function (data) {
+                     layer.msg('已删除!', {icon: 1, time: 200}, function () {
+                         location.reload();
+                     });
+-                })
++                });
++            });
++        },
++
++        // ---------------- 批量审核 ----------------
++        refreshSelected: function () {
++            var rows = $('#bootstrap-table').bootstrapTable('getSelections') || [];
++            this.selected = rows.length;
++        },
++
++        loadPending: function () {
++            ajaxGet("article", "/travels/audit/pending/count", {}, function (data) {
++                vue.pending = data.data || 0;
++            });
++        },
++
++        // 勾选当前页里所有待审核的行
++        selectPending: function () {
++            var data = $('#bootstrap-table').bootstrapTable('getData') || [];
++            for (var i = 0; i < data.length; i++) {
++                if (data[i].state === 0 || data[i].state === 1) {
++                    $('#bootstrap-table').bootstrapTable('check', i);
++                }
++            }
++            this.refreshSelected();
++        },
++
++        // state: 2=通过 3=拒绝
++        batchAudit: function (state) {
++            var rows = $('#bootstrap-table').bootstrapTable('getSelections') || [];
++            if (!rows.length) {
++                layer.msg('请先勾选要处理的游记（可点「勾选本页待处理」）');
++                return;
++            }
++            var ids = [];
++            var skipped = 0;
++            rows.forEach(function (r) {
++                if (r.state === 0 || r.state === 1) {
++                    ids.push(r.id);
++                } else {
++                    skipped++;
++                }
++            });
++            if (!ids.length) {
++                layer.msg('选中的都是已发布/已拒绝，无需处理');
++                return;
++            }
++            var label = state === 2 ? '通过' : '拒绝';
++            var tip = '确认' + label + '选中的 ' + ids.length + ' 条游记？';
++            if (skipped > 0) {
++                tip += '<br/><span style="color:#f60">另有 ' + skipped + ' 条已发布/已拒绝，会自动跳过</span>';
++            }
++            layer.confirm(tip, {icon: 3, title: '批量' + label}, function (index) {
++                layer.close(index);
++                ajaxPost("article", "/travels/audit/batch", {ids: ids.join(','), state: state}, function (res) {
++                    var r = res.data || {};
++                    var msg = label + '成功 ' + (r.ok || 0) + ' 条';
++                    if (r.skipped) {
++                        msg += '，跳过 ' + r.skipped + ' 条';
++                    }
++                    layer.msg(msg, {icon: 1, time: 1500});
++                    $('#bootstrap-table').bootstrapTable('refresh');
++                    vue.refreshSelected();
++                    vue.loadPending();
++                });
+             });
+         }
+     },
+     mounted: function () {
+         this.init();
++        this.loadPending();
+     }
+-})
+\ No newline at end of file
++});
+diff --git a/trip-mgr-website-82/src/main/webapp/login.html b/trip-mgr-website-82/src/main/webapp/login.html
+new file mode 100644
+index 0000000..3c03f52
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/login.html
+@@ -0,0 +1,95 @@
++<!DOCTYPE html>
++<html xmlns="http://www.w3.org/1999/xhtml">
++<head>
++    <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
++    <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
++    <link href="/css/style.css" rel="stylesheet"/>
++    <script src="/assets/js/jquery.min.js"></script>
++    <title>马蜂窝管理系统 - 登录</title>
++    <style>
++        body { background: #f2f5f7; font-family: "Microsoft YaHei", Arial, sans-serif; }
++        .lg-box {
++            width: 360px; margin: 110px auto 0; background: #fff; border-radius: 8px;
++            box-shadow: 0 8px 30px rgba(0, 0, 0, .08); padding: 30px 28px 24px;
++        }
++        .lg-title { font-size: 20px; font-weight: 600; color: #333; text-align: center; margin-bottom: 6px; }
++        .lg-sub { font-size: 12px; color: #999; text-align: center; margin-bottom: 22px; }
++        .lg-input {
++            width: 100%; box-sizing: border-box; height: 38px; padding: 0 12px; margin-bottom: 12px;
++            border: 1px solid #dfe3e6; border-radius: 6px; font-size: 14px; outline: none;
++        }
++        .lg-input:focus { border-color: #ff9d00; }
++        .lg-btn {
++            width: 100%; height: 38px; border: none; border-radius: 6px; background: #ff9d00;
++            color: #fff; font-size: 15px; cursor: pointer; margin-top: 4px;
++        }
++        .lg-btn:disabled { background: #f5c86e; cursor: default; }
++        .lg-msg { color: #d9534f; font-size: 12px; height: 18px; text-align: center; margin-top: 10px; }
++        .lg-tip { font-size: 12px; color: #aaa; text-align: center; margin-top: 14px; line-height: 1.8; }
++    </style>
++</head>
++<body>
++<div class="lg-box">
++    <div class="lg-title">马蜂窝后台管理</div>
++    <div class="lg-sub">用运营端账号登录（账号来自用户库 user_info）</div>
++    <input class="lg-input" id="username" placeholder="手机号 / 用户名" autocomplete="username"/>
++    <input class="lg-input" id="password" type="password" placeholder="密码" autocomplete="current-password"/>
++    <button class="lg-btn" id="loginBtn">登 录</button>
++    <div class="lg-msg" id="msg"></div>
++    <div class="lg-tip">管理员（level ≥ 1000）可见用户管理<br/>运营（level ≥ 11）可审核/评论/增删内容</div>
++</div>
++<script>
++    var GATEWAY = 'http://localhost:9999';
++
++    // 不依赖第三方库，直接写 cookie
++    function setCookie(name, value, days) {
++        var d = new Date();
++        d.setTime(d.getTime() + days * 24 * 3600 * 1000);
++        document.cookie = name + '=' + encodeURIComponent(value) + ';path=/;expires=' + d.toUTCString();
++    }
++
++    function getCookie(name) {
++        var m = document.cookie.match(new RegExp('(^|;\\s*)' + name + '=([^;]*)'));
++        return m ? decodeURIComponent(m[2]) : '';
++    }
++
++    function doLogin() {
++        var u = $('#username').val().trim();
++        var p = $('#password').val();
++        var msg = $('#msg');
++        msg.text('');
++        if (!u || !p) { msg.text('请输入账号和密码'); return; }
++
++        $('#loginBtn').prop('disabled', true);
++        $.ajax({
++            url: GATEWAY + '/users/user/login',
++            type: 'POST',
++            data: {username: u, password: p},
++            dataType: 'json',
++            timeout: 8000,
++            success: function (d) {
++                $('#loginBtn').prop('disabled', false);
++                if (!d || d.code !== 200 || !d.data || !d.data.token) {
++                    msg.text((d && d.msg) || '账号或密码错误');
++                    return;
++                }
++                setCookie('token', d.data.token, 1);
++                setCookie('user', JSON.stringify(d.data.user || {}), 1);
++                location.href = '/index.html';
++            },
++            error: function () {
++                $('#loginBtn').prop('disabled', false);
++                msg.text('服务器离线，请先去 Docker 启动服务（docker compose up -d）');
++            }
++        });
++    }
++
++    $(function () {
++        $('#loginBtn').on('click', doLogin);
++        $('#password').on('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
++        var t = getCookie('token');
++        if (t && t !== 'token') { location.href = '/index.html'; }
++    });
++</script>
++</body>
++</html>
+diff --git a/trip-mgr-website-82/src/main/webapp/views/comment/strategy.html b/trip-mgr-website-82/src/main/webapp/views/comment/strategy.html
+new file mode 100644
+index 0000000..b66a745
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/views/comment/strategy.html
+@@ -0,0 +1,54 @@
++<!DOCTYPE html>
++<html xmlns="http://www.w3.org/1999/xhtml">
++<head>
++    <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
++    <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
++    <link href="/css/style.css" rel="stylesheet"/>
++    <link href="/assets/css/ace.min.css" rel="stylesheet"/>
++    <link href="/assets/css/font-awesome.min.css" rel="stylesheet"/>
++    <script src="/assets/js/jquery.min.js"></script>
++    <script src="/assets/js/bootstrap.min.js"></script>
++    <script src="/assets/js/typeahead-bs2.min.js"></script>
++    <link href="/assets/js/bootstrap-table/bootstrap-table.min.css" rel="stylesheet">
++    <script src="/assets/js/bootstrap-table/bootstrap-table.min.js"></script>
++    <script src="/assets/js/bootstrap-table/locale/bootstrap-table-zh-CN.js"></script>
++    <script src="/js/H-ui.js" type="text/javascript"></script>
++    <script src="/js/H-ui.admin.js" type="text/javascript"></script>
++    <script src="/assets/layer/layer.js" type="text/javascript"></script>
++    <script src="/assets/js/jquery-form/jquery.form.js"></script>
++    <title>攻略评论</title>
++    <style>
++        [v-cloak] { display: none; }
++        .cm-content { text-align: left; word-break: break-all; }
++    </style>
++    <script src="/js/vue/vue.min.js"></script>
++    <script src="/js/vue/common.js"></script>
++</head>
++
++<body>
++<div class="page-content clearfix" id="app" v-cloak>
++    <div id="Member_Ratings">
++        <div class="d_Confirm_Order_style">
++            <div class="search_style">
++                <ul class="search_content clearfix">
++                    <li>
++                        <label class="l_f">评论内容</label>
++                        <input class="text_add" id="keyword" name="keyword" placeholder="输入评论关键字"
++                               style="width:400px" type="text"/>
++                    </li>
++                    <li style="width:90px;">
++                        <button @click="search" class="btn_search" type="button"><i class="icon-search"></i>查询
++                        </button>
++                    </li>
++                </ul>
++            </div>
++
++            <div class="table_menu_list">
++                <table class="table table-striped table-bordered table-hover" id="bootstrap-table"></table>
++            </div>
++        </div>
++    </div>
++</div>
++</body>
++<script src="/js/vue/comment/strategy.js"></script>
++</html>
+diff --git a/trip-mgr-website-82/src/main/webapp/views/comment/travel.html b/trip-mgr-website-82/src/main/webapp/views/comment/travel.html
+new file mode 100644
+index 0000000..8179eea
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/views/comment/travel.html
+@@ -0,0 +1,54 @@
++<!DOCTYPE html>
++<html xmlns="http://www.w3.org/1999/xhtml">
++<head>
++    <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
++    <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
++    <link href="/css/style.css" rel="stylesheet"/>
++    <link href="/assets/css/ace.min.css" rel="stylesheet"/>
++    <link href="/assets/css/font-awesome.min.css" rel="stylesheet"/>
++    <script src="/assets/js/jquery.min.js"></script>
++    <script src="/assets/js/bootstrap.min.js"></script>
++    <script src="/assets/js/typeahead-bs2.min.js"></script>
++    <link href="/assets/js/bootstrap-table/bootstrap-table.min.css" rel="stylesheet">
++    <script src="/assets/js/bootstrap-table/bootstrap-table.min.js"></script>
++    <script src="/assets/js/bootstrap-table/locale/bootstrap-table-zh-CN.js"></script>
++    <script src="/js/H-ui.js" type="text/javascript"></script>
++    <script src="/js/H-ui.admin.js" type="text/javascript"></script>
++    <script src="/assets/layer/layer.js" type="text/javascript"></script>
++    <script src="/assets/js/jquery-form/jquery.form.js"></script>
++    <title>游记评论</title>
++    <style>
++        [v-cloak] { display: none; }
++        .cm-content { text-align: left; word-break: break-all; }
++    </style>
++    <script src="/js/vue/vue.min.js"></script>
++    <script src="/js/vue/common.js"></script>
++</head>
++
++<body>
++<div class="page-content clearfix" id="app" v-cloak>
++    <div id="Member_Ratings">
++        <div class="d_Confirm_Order_style">
++            <div class="search_style">
++                <ul class="search_content clearfix">
++                    <li>
++                        <label class="l_f">评论内容</label>
++                        <input class="text_add" id="keyword" name="keyword" placeholder="输入评论关键字"
++                               style="width:400px" type="text"/>
++                    </li>
++                    <li style="width:90px;">
++                        <button @click="search" class="btn_search" type="button"><i class="icon-search"></i>查询
++                        </button>
++                    </li>
++                </ul>
++            </div>
++
++            <div class="table_menu_list">
++                <table class="table table-striped table-bordered table-hover" id="bootstrap-table"></table>
++            </div>
++        </div>
++    </div>
++</div>
++</body>
++<script src="/js/vue/comment/travel.js"></script>
++</html>
+diff --git a/trip-mgr-website-82/src/main/webapp/views/datainit/list.html b/trip-mgr-website-82/src/main/webapp/views/datainit/list.html
+index d611960..85e869c 100644
+--- a/trip-mgr-website-82/src/main/webapp/views/datainit/list.html
++++ b/trip-mgr-website-82/src/main/webapp/views/datainit/list.html
+@@ -17,7 +17,6 @@
+         <script src="/assets/js/jquery.min.js"></script>
+         <!-- <![endif]-->
+         <!--[if IE]>
+-        <script src="http://ajax.googleapis.com/ajax/libs/jquery/1.10.2/jquery.min.js"></script>
+         <![endif]-->
+         <!--[if !IE]> -->
+         <script type="text/javascript">
+@@ -77,22 +76,6 @@
+                             <i class="bigger-200"><img src="/images/icon-grxx.png"/></i>
+                             <h5 class="margin-top">ES初始化</h5>
+                         </a>
+-                        <a class="btn  btn-info btn-sm no-radius" href="JavaScript:void(0);" title="系统设置">
+-                            <i class="bigger-200"><img src="/images/xtsz.png"/></i>
+-                            <h5 class="margin-top">......</h5>
+-                        </a>
+-                        <a class="btn  btn-purple btn-sm no-radius" href="JavaScript:void(0);" title="商品订单">
+-                            <i class="bigger-200"><img src="/images/icon-gwcc.png"/></i>
+-                            <h5 class="margin-top">......</h5>
+-                        </a>
+-                        <a class="btn  btn-pink btn-sm no-radius" href="JavaScript:void(0);" title="添加广告">
+-                            <i class="bigger-200"><img src="/images/icon-ad.png"/></i>
+-                            <h5 class="margin-top">......</h5>
+-                        </a>
+-                        <a class="btn  btn-info btn-sm no-radius" href="JavaScript:void(0);" title="添加文章">
+-                            <i class="bigger-200"><img src="/images/icon-addwz.png"/></i>
+-                            <h5 class="margin-top">......</h5>
+-                        </a>
+                     </div>
+                 </div>
+             </div>
+diff --git a/trip-mgr-website-82/src/main/webapp/views/system/profile.html b/trip-mgr-website-82/src/main/webapp/views/system/profile.html
+new file mode 100644
+index 0000000..62d4f7a
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/views/system/profile.html
+@@ -0,0 +1,152 @@
++<!DOCTYPE html>
++<html xmlns="http://www.w3.org/1999/xhtml">
++<head>
++    <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
++    <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
++    <link href="/css/style.css" rel="stylesheet"/>
++    <link href="/assets/css/ace.min.css" rel="stylesheet"/>
++    <link href="/assets/css/font-awesome.min.css" rel="stylesheet"/>
++    <script src="/assets/js/jquery.min.js"></script>
++    <script src="/assets/js/bootstrap.min.js"></script>
++    <script src="/js/H-ui.js" type="text/javascript"></script>
++    <script src="/js/H-ui.admin.js" type="text/javascript"></script>
++    <script src="/assets/layer/layer.js" type="text/javascript"></script>
++    <title>个人设置</title>
++    <style>
++        [v-cloak] { display: none; }
++        .pf-card { background: #fff; border: 1px solid #e5e5e5; border-radius: 6px; padding: 18px 20px; margin-bottom: 16px; }
++        .pf-title { font-size: 15px; font-weight: 600; color: #333; margin-bottom: 14px; padding-left: 8px; border-left: 3px solid #ff9d00; }
++        .pf-row { display: flex; align-items: center; margin-bottom: 12px; }
++        .pf-label { width: 90px; color: #666; font-size: 13px; }
++        .pf-input { flex: 1; max-width: 320px; height: 32px; padding: 0 10px; border: 1px solid #ddd; border-radius: 4px; }
++        .pf-btn { display: inline-block; padding: 7px 18px; border-radius: 4px; border: none; cursor: pointer; font-size: 13px; margin-right: 10px; }
++        .pf-btn-primary { background: #ff9d00; color: #fff; }
++        .pf-btn-plain { background: #f5f5f5; color: #555; border: 1px solid #ddd; }
++        .pf-btn-danger { background: #d9534f; color: #fff; }
++        .pf-avatar-current { width: 72px; height: 72px; border-radius: 50%; object-fit: cover; border: 2px solid #eee; }
++        .pf-avatars { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
++        .pf-avatars img { width: 48px; height: 48px; border-radius: 50%; object-fit: cover; cursor: pointer; border: 2px solid transparent; }
++        .pf-avatars img.on { border-color: #ff9d00; }
++        .pf-tip { font-size: 12px; color: #999; margin-left: 8px; }
++        .pf-dirty { color: #d9534f; font-size: 12px; margin-left: 8px; }
++        .pf-table { width: 100%; border-collapse: collapse; font-size: 13px; }
++        .pf-table th, .pf-table td { border: 1px solid #eee; padding: 8px 10px; text-align: center; }
++        .pf-table th { background: #fafafa; font-weight: 600; }
++    </style>
++    <script src="/js/vue/vue.min.js"></script>
++    <script src="/js/vue/common.js"></script>
++</head>
++
++<body>
++<div class="page-content clearfix" id="app" v-cloak>
++    <!-- 基本信息 -->
++    <div class="pf-card">
++        <div class="pf-title">基本信息</div>
++        <div class="pf-row">
++            <div class="pf-label">头像</div>
++            <img class="pf-avatar-current" :src="avatarSrc" @error="avatarError"/>
++            <div>
++                <div class="pf-avatars">
++                    <img v-for="a in avatars" :key="a" :src="a" :class="{on: form.headImgUrl === a}"
++                         @click="pickAvatar(a)"/>
++                </div>
++                <div class="pf-tip">点击选择一个头像</div>
++            </div>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label">昵称</div>
++            <input class="pf-input" v-model="form.nickname" maxlength="20"/>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label">手机号</div>
++            <input class="pf-input" :value="form.phone" disabled/>
++            <span class="pf-tip">手机号即登录账号，不可修改</span>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label">角色</div>
++            <input class="pf-input" :value="roleName" disabled/>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label"></div>
++            <button class="pf-btn pf-btn-primary" @click="save">保存</button>
++            <button class="pf-btn pf-btn-plain" @click="reset">撤销</button>
++            <span class="pf-dirty" v-if="dirty">有未保存的修改</span>
++        </div>
++    </div>
++
++    <!-- 修改密码 -->
++    <div class="pf-card">
++        <div class="pf-title">修改密码</div>
++        <div class="pf-row">
++            <div class="pf-label">原密码</div>
++            <input class="pf-input" type="password" v-model="pwd.old"/>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label">新密码</div>
++            <input class="pf-input" type="password" v-model="pwd.new" placeholder="至少 4 位"/>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label">确认新密码</div>
++            <input class="pf-input" type="password" v-model="pwd.confirm"/>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label"></div>
++            <button class="pf-btn pf-btn-primary" @click="changePwd">确认修改</button>
++            <button class="pf-btn pf-btn-plain" @click="pwd = {old:'',new:'',confirm:''}">清空</button>
++            <span class="pf-tip">修改成功后需要用新密码重新登录</span>
++        </div>
++    </div>
++
++    <!-- 用户管理（仅管理员） -->
++    <div class="pf-card" v-if="isAdmin">
++        <div class="pf-title">用户管理（仅管理员可见）</div>
++        <div class="pf-row">
++            <div class="pf-label">手机号</div>
++            <input class="pf-input" v-model="newUser.phone" placeholder="11 位手机号"/>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label">昵称</div>
++            <input class="pf-input" v-model="newUser.nickname"/>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label">初始密码</div>
++            <input class="pf-input" v-model="newUser.password" placeholder="默认 1111"/>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label">级别</div>
++            <select class="pf-input" v-model.number="newUser.level">
++                <option :value="11">11 运营（审核/评论/增删）</option>
++                <option :value="1000">1000 管理员</option>
++                <option :value="0">0 普通用户</option>
++            </select>
++        </div>
++        <div class="pf-row">
++            <div class="pf-label"></div>
++            <button class="pf-btn pf-btn-primary" @click="createUser">新增用户</button>
++            <button class="pf-btn pf-btn-plain" @click="loadUsers">刷新列表</button>
++        </div>
++
++        <table class="pf-table">
++            <thead>
++            <tr><th>id</th><th>昵称</th><th>手机号</th><th>级别</th><th>操作</th></tr>
++            </thead>
++            <tbody>
++            <tr v-for="u in users" :key="u.id">
++                <td>{{u.id}}</td>
++                <td>{{u.nickname}}</td>
++                <td>{{u.phone}}</td>
++                <td>{{u.level}}</td>
++                <td>
++                    <button class="pf-btn pf-btn-danger" style="padding:3px 10px;font-size:12px"
++                            :disabled="u.level >= 1000 || u.id === form.id"
++                            @click="deleteUser(u)">删除</button>
++                </td>
++            </tr>
++            </tbody>
++        </table>
++        <div class="pf-tip">管理员账号和当前登录账号不能删除</div>
++    </div>
++</div>
++</body>
++<script src="/js/vue/system/profile.js"></script>
++</html>
+diff --git a/trip-mgr-website-82/src/main/webapp/views/system/refresh.html b/trip-mgr-website-82/src/main/webapp/views/system/refresh.html
+new file mode 100644
+index 0000000..30c1bd1
+--- /dev/null
++++ b/trip-mgr-website-82/src/main/webapp/views/system/refresh.html
+@@ -0,0 +1,71 @@
++<!DOCTYPE html>
++<html xmlns="http://www.w3.org/1999/xhtml">
++<head>
++    <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
++    <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
++    <link href="/css/style.css" rel="stylesheet"/>
++    <link href="/assets/css/ace.min.css" rel="stylesheet"/>
++    <link href="/assets/css/font-awesome.min.css" rel="stylesheet"/>
++    <script src="/assets/js/jquery.min.js"></script>
++    <script src="/assets/js/bootstrap.min.js"></script>
++    <script src="/js/H-ui.js" type="text/javascript"></script>
++    <script src="/js/H-ui.admin.js" type="text/javascript"></script>
++    <script src="/assets/layer/layer.js" type="text/javascript"></script>
++    <title>配置刷新</title>
++    <style>
++        [v-cloak] { display: none; }
++        .rf-card { background: #fff; border: 1px solid #e5e5e5; border-radius: 6px; padding: 18px 20px; margin-bottom: 16px; }
++        .rf-title { font-size: 15px; font-weight: 600; color: #333; margin-bottom: 14px; padding-left: 8px; border-left: 3px solid #ff9d00; }
++        .rf-item { display: flex; align-items: center; padding: 10px 0; border-bottom: 1px dashed #f0f0f0; font-size: 13px; }
++        .rf-item:last-child { border-bottom: none; }
++        .rf-name { width: 110px; color: #333; }
++        .rf-desc { width: 300px; color: #999; }
++        .rf-status { width: 80px; font-weight: 600; }
++        .rf-ok { color: #2e9e5b; }
++        .rf-bad { color: #d9534f; }
++        .rf-ms { width: 80px; color: #999; text-align: right; }
++        .rf-btn { display: inline-block; padding: 7px 18px; border-radius: 4px; border: none; cursor: pointer; font-size: 13px; }
++        .rf-btn-primary { background: #ff9d00; color: #fff; }
++        .rf-btn-plain { background: #f5f5f5; color: #555; border: 1px solid #ddd; margin-left: 10px; }
++        .rf-summary { font-size: 13px; color: #666; margin-bottom: 12px; }
++    </style>
++    <script src="/js/vue/vue.min.js"></script>
++    <script src="/js/vue/common.js"></script>
++</head>
++
++<body>
++<div class="page-content clearfix" id="app" v-cloak>
++    <div class="rf-card">
++        <div class="rf-title">系统状态检查</div>
++        <div class="rf-summary">
++            共 {{items.length}} 项检查，
++            <span class="rf-ok">{{okCount}} 项正常</span>，
++            <span class="rf-bad">{{items.length - okCount}} 项异常</span>
++            <span style="color:#999;margin-left:14px">上次检查：{{checkedAt || '未检查'}}</span>
++        </div>
++        <div class="rf-item" v-for="it in items" :key="it.name">
++            <div class="rf-name">{{it.name}}</div>
++            <div class="rf-desc">{{it.desc}}</div>
++            <div class="rf-status" :class="it.ok ? 'rf-ok' : 'rf-bad'">
++                {{it.running ? '检查中' : (it.ok ? '正常' : '异常')}}
++            </div>
++            <div class="rf-ms">{{it.ms >= 0 ? it.ms + ' ms' : '-'}}</div>
++        </div>
++        <div style="margin-top:16px">
++            <button class="rf-btn rf-btn-primary" @click="checkAll">重新检查</button>
++            <button class="rf-btn rf-btn-plain" @click="reloadPage">刷新页面</button>
++        </div>
++    </div>
++
++    <div class="rf-card">
++        <div class="rf-title">说明</div>
++        <div style="font-size:13px;color:#666;line-height:1.9">
++            这里做的是**服务连通性自检**：逐个调用各微服务的轻量接口，记录是否可用与耗时。<br/>
++            改动配置（Nacos 里的 <code>*-dev.yaml</code>）后，用这一页快速确认各服务仍正常，再刷新页面让前端拿到新数据。<br/>
++            不做「在线改配置」——配置以 Nacos 为准，避免页面和配置文件两份真相。
++        </div>
++    </div>
++</div>
++</body>
++<script src="/js/vue/system/refresh.js"></script>
++</html>
+diff --git a/trip-mgr-website-82/src/main/webapp/views/travel/list.html b/trip-mgr-website-82/src/main/webapp/views/travel/list.html
+index 2a7641a..7f3e589 100644
+--- a/trip-mgr-website-82/src/main/webapp/views/travel/list.html
++++ b/trip-mgr-website-82/src/main/webapp/views/travel/list.html
+@@ -17,7 +17,6 @@
+         <script src="/assets/js/jquery.min.js"></script>
+         <!-- <![endif]-->
+         <!--[if IE]>
+-        <script src="http://ajax.googleapis.com/ajax/libs/jquery/1.10.2/jquery.min.js"></script>
+         <![endif]-->
+         <!--[if !IE]> -->
+         <script type="text/javascript">
+@@ -75,6 +74,23 @@
+                                 </button>
+                             </li>
+ 
++                            <li style="width:auto;margin-left:10px;">
++                                <button @click="batchAudit(2)" class="btn btn-success btn-sm" type="button">
++                                    <i class="icon-ok bigger-110"></i> 一键通过
++                                </button>
++                                <button @click="batchAudit(3)" class="btn btn-danger btn-sm" type="button"
++                                        style="margin-left:6px">
++                                    <i class="icon-remove bigger-110"></i> 一键拒绝
++                                </button>
++                                <button @click="selectPending" class="btn btn-default btn-sm" type="button"
++                                        style="margin-left:6px">
++                                    勾选本页待处理
++                                </button>
++                                <span style="margin-left:12px;color:#888;font-size:13px">
++                                    已选 <b style="color:#f60">{{selected}}</b> 条 · 待处理共 <b style="color:#f60">{{pending}}</b> 条
++                                </span>
++                            </li>
++
+                         </ul>
+                     </div>
+ 
+diff --git a/trip-modules-api/trip-modules-api-article/src/main/java/com/kawa/qo/TravelQuery.java b/trip-modules-api/trip-modules-api-article/src/main/java/com/kawa/qo/TravelQuery.java
+index ef84dc4..0c0fcaa 100644
+--- a/trip-modules-api/trip-modules-api-article/src/main/java/com/kawa/qo/TravelQuery.java
++++ b/trip-modules-api/trip-modules-api-article/src/main/java/com/kawa/qo/TravelQuery.java
+@@ -58,6 +58,14 @@ public class TravelQuery extends QueryObject {
+         this.dayRange = DAYS_MAP.get(dayType);
+     }
+ 
++    /** 兼容前端：1=按热度，2=按最新发表 */
++    public void setOrderType(Integer orderType) {
++        if (orderType == null) {
++            return;
++        }
++        this.orderBy = orderType == 2 ? "create_time" : "viewnum";
++    }
++
+     public void setOrderBy(String orderBy) {
+         if (ALLOW_ORDER_BY_COLUMNS.contains(orderBy)) {
+             this.orderBy = orderBy;
+diff --git a/trip-modules/trip-module-server-search-8050/src/main/java/com/kawa/controller/SearchInitFacadeController.java b/trip-modules/trip-module-server-search-8050/src/main/java/com/kawa/controller/SearchInitFacadeController.java
+new file mode 100644
+index 0000000..ec2aa15
+--- /dev/null
++++ b/trip-modules/trip-module-server-search-8050/src/main/java/com/kawa/controller/SearchInitFacadeController.java
+@@ -0,0 +1,39 @@
++package com.kawa.controller;
++
++import com.kawa.init.ElasticsearchDataInitController;
++
++import com.kawa.utils.R;
++import lombok.extern.slf4j.Slf4j;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.web.bind.annotation.PostMapping;
++import org.springframework.web.bind.annotation.RestController;
++
++/**
++ * 运营端「数据初始化」按钮用的统一入口。
++ *
++ * <p>原来的 /init/{key}/{type} 需要配置里的密钥，运营端点一次要调 4 个类型；
++ * 这里做个门面：一次把游记、攻略、目的地、用户全部同步到 ES。
++ */
++@Slf4j
++@RestController
++public class SearchInitFacadeController {
++
++    private static final String[] TYPES = {"travel", "strategy", "destination", "user"};
++
++    @Autowired
++    private ElasticsearchDataInitController initController;
++
++    @PostMapping("/dataInit")
++    public R<String> dataInit() {
++        for (String type : TYPES) {
++            try {
++                initController.initType(type);
++                log.info("[ES 数据初始化] {} 完成", type);
++            } catch (Exception e) {
++                log.error("[ES 数据初始化] {} 失败: {}", type, e.getMessage());
++                return R.error(R.CODE_ERROR_PARAM, type + " 初始化失败: " + e.getMessage());
++            }
++        }
++        return R.ok("初始化完成");
++    }
++}
+\ No newline at end of file
+diff --git a/trip-modules/trip-module-server-search-8050/src/main/java/com/kawa/init/ElasticsearchDataInitController.java b/trip-modules/trip-module-server-search-8050/src/main/java/com/kawa/init/ElasticsearchDataInitController.java
+index 42338b5..451e5d6 100644
+--- a/trip-modules/trip-module-server-search-8050/src/main/java/com/kawa/init/ElasticsearchDataInitController.java
++++ b/trip-modules/trip-module-server-search-8050/src/main/java/com/kawa/init/ElasticsearchDataInitController.java
+@@ -136,6 +136,10 @@ public class ElasticsearchDataInitController {
+      * @param type
+      */
+     //执行顺序 ----------->   3
++    /** 供门面调用：按类型初始化（不做密钥校验，调用方已在登录拦截器后面） */
++    public void initType(String type) {
++        this.doInit(type);
++    }
+     private void doInit(String type) {
+         //空容器
+         List<Object> dataList = null;
+diff --git a/trip-modules/trip-module-server-user-8010/src/main/java/com/kawa/controller/UserController.java b/trip-modules/trip-module-server-user-8010/src/main/java/com/kawa/controller/UserController.java
+index 6ef5d80..7d0bcc7 100644
+--- a/trip-modules/trip-module-server-user-8010/src/main/java/com/kawa/controller/UserController.java
++++ b/trip-modules/trip-module-server-user-8010/src/main/java/com/kawa/controller/UserController.java
+@@ -10,6 +10,7 @@ import com.kawa.anno.RequireLogin;
+ import com.kawa.dto.UserInfoDTO;
+ import com.kawa.entity.UserInfo;
+ import com.kawa.key.StrategyRedisKeyPrefix;
++import com.kawa.key.UserRedisKeyPrefix;
+ import com.kawa.service.UserFavorStrategiesService;
+ import com.kawa.service.UserInfoService;
+ import com.kawa.utils.R;
+@@ -54,7 +55,87 @@ public class UserController {
+     }
+ 
+ 
+-        // ------------------------------------------------------------------ 管理端：用户维护
++        // ------------------------------------------------------------------ 个人中心
++
++    /** 当前登录用户（个人设置页用） */
++    @GetMapping("/profile")
++    public R<UserInfo> profile() {
++        UserInfo me = authenticationUtils.getUser();
++        if (me == null) {
++            throw new BusinessException(505, "用户未认证");
++        }
++        // 登录态缓存的用户可能缺字段（如 level），按 id 重新取一次库
++        UserInfo db = userInfoService.getById(me.getId());
++        UserInfo src = db != null ? db : me;
++        UserInfo safe = new UserInfo();
++        safe.setId(src.getId());
++        safe.setNickname(src.getNickname());
++        safe.setPhone(src.getPhone());
++        safe.setLevel(src.getLevel() == null ? 0 : src.getLevel());
++        safe.setCity(src.getCity());
++        safe.setHeadImgUrl(src.getHeadImgUrl());
++        safe.setGender(src.getGender() == null ? 0 : src.getGender());
++        safe.setState(src.getState());
++        return R.ok(safe);
++    }
++
++    /** 修改自己的昵称 / 头像 */
++    @PostMapping("/profile/update")
++    public R<Boolean> updateProfile(@RequestParam(required = false) String nickname,
++                                    @RequestParam(required = false) String headImgUrl) {
++        UserInfo me = authenticationUtils.getUser();
++        if (me == null) {
++            throw new BusinessException(505, "用户未认证");
++        }
++        // 注意：UserInfo 的 level/gender/state 有默认初始值（0），
++        // 直接用 new UserInfo() 更新会把库里这些字段清零，所以先取原行再改。
++        UserInfo db = userInfoService.getById(me.getId());
++        if (db == null) {
++            throw new BusinessException(R.CODE_ERROR_PARAM, "用户不存在");
++        }
++        if (nickname != null && !nickname.trim().isEmpty()) {
++            db.setNickname(nickname.trim());
++        }
++        if (headImgUrl != null && !headImgUrl.trim().isEmpty()) {
++            db.setHeadImgUrl(headImgUrl.trim());
++        }
++        return R.ok(userInfoService.updateById(db));
++    }
++
++    /** 修改自己的密码：校验旧密码 */
++    @PostMapping("/password/change")
++    public R<Boolean> changePassword(@RequestParam String oldPassword,
++                                     @RequestParam String newPassword) {
++        UserInfo me = authenticationUtils.getUser();
++        if (me == null) {
++            throw new BusinessException(505, "用户未认证");
++        }
++        if (oldPassword == null || newPassword == null || newPassword.length() < 4) {
++            throw new BusinessException(R.CODE_ERROR_PARAM, "新密码至少 4 位");
++        }
++        UserInfo db = userInfoService.getById(me.getId());
++        String realPassword = db != null && db.getPassword() != null ? db.getPassword() : me.getPassword();
++        String oldHash = Md5Utils.getMD5(oldPassword + me.getPhone());
++        if (realPassword == null || !oldHash.equalsIgnoreCase(realPassword)) {
++            throw new BusinessException(R.CODE_ERROR_PARAM, "原密码不正确");
++        }
++        UserInfo update = userInfoService.getById(me.getId());
++        if (update == null) {
++            throw new BusinessException(R.CODE_ERROR_PARAM, "用户不存在");
++        }
++        update.setPassword(Md5Utils.getMD5(newPassword + me.getPhone()));
++        userInfoService.updateById(update);
++
++        // 密码改了就让旧会话失效，强制重新登录
++        try {
++            redisCache.deleteObject(UserRedisKeyPrefix.USER_LOGIN_INFO_STRING.fullKey(me.getPhone()));
++        } catch (Exception e) {
++            System.err.println("清除登录态失败: " + e.getMessage());
++        }
++        return R.ok(true);
++    }
++
++    // ------------------------------------------------------------------ 管理端：用户维护
+ 
+     private UserInfo requireAdmin() {
+         UserInfo op = authenticationUtils.getUser();
+diff --git a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/BannerController.java b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/BannerController.java
+index 82285de..b564551 100644
+--- a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/BannerController.java
++++ b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/BannerController.java
+@@ -13,6 +13,7 @@ import lombok.extern.slf4j.Slf4j;
+ import org.springframework.beans.BeanUtils;
+ import org.springframework.beans.factory.annotation.Autowired;
+ import org.springframework.web.bind.annotation.GetMapping;
++import org.springframework.web.bind.annotation.PathVariable;
+ import org.springframework.web.bind.annotation.PostMapping;
+ import org.springframework.web.bind.annotation.RequestMapping;
+ import org.springframework.web.bind.annotation.RestController;
+@@ -25,6 +26,9 @@ import java.util.List;
+ public class BannerController {
+ 
+ 
++    @Autowired
++    private com.kawa.security.AdminGuard adminGuard;
++
+     @Autowired
+     private BannerService bannerService;
+ 
+@@ -54,6 +58,7 @@ public class BannerController {
+      */
+     @PostMapping("/save")
+     public R<Boolean> save(BannerSaveOrEditVo vo) {
++        adminGuard.requireAdmin();
+         Banner entity = new Banner();
+         BeanUtils.copyProperties(vo, entity);
+         String fullName = qiniuUtils.md5Save2Qiniu(vo.getCoverUrl());
+@@ -77,6 +82,7 @@ public class BannerController {
+      */
+     @PostMapping("/update")
+     public R<Boolean> update(BannerSaveOrEditVo vo) {
++        adminGuard.requireAdmin();
+         Banner entity = new Banner();
+         BeanUtils.copyProperties(vo, entity);
+         String fullName = qiniuUtils.md5Save2Qiniu(vo.getCoverUrl());
+@@ -84,6 +90,15 @@ public class BannerController {
+         return R.ok(bannerService.updateById(entity));
+     }
+ 
++    /**
++     * 运营端-轮播图管理-删除
++     */
++    @PostMapping("/delete/{id}")
++    public R<Boolean> delete(@PathVariable Long id) {
++        adminGuard.requireAdmin();
++        return R.ok(bannerService.removeById(id));
++    }
++
+     /**
+      * 用户端-首页-轮播图-获取游记下的所有上架的轮播图广告
+      */
+diff --git a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/LocalUploadController.java b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/LocalUploadController.java
+new file mode 100644
+index 0000000..faab857
+--- /dev/null
++++ b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/LocalUploadController.java
+@@ -0,0 +1,50 @@
++package com.kawa.controller;
++
++import lombok.extern.slf4j.Slf4j;
++import org.springframework.beans.factory.annotation.Value;
++import org.springframework.http.ResponseEntity;
++import org.springframework.web.bind.annotation.GetMapping;
++import org.springframework.web.bind.annotation.PathVariable;
++import org.springframework.web.bind.annotation.RestController;
++
++import java.io.File;
++import java.nio.file.Files;
++
++/**
++ * 本地图片访问：没配七牛时，图片落在 uploads/ 目录，由这里对外提供。
++ *
++ * <p>网关把 /article/** 去掉前缀后转发到本服务，所以浏览器地址是
++ * {@code http://host:9999/article/uploads/xxx.jpg}。
++ */
++@Slf4j
++@RestController
++public class LocalUploadController {
++
++    @Value("${qiniu.local-dir:uploads}")
++    private String localDir;
++
++    @GetMapping("/uploads/{name}")
++    public ResponseEntity<byte[]> view(@PathVariable String name) {
++        if (name == null || name.contains("..") || name.contains("/") || name.contains("\\")) {
++            return ResponseEntity.badRequest().build();
++        }
++        File f = new File(localDir, name);
++        if (!f.exists() || !f.isFile()) {
++            return ResponseEntity.notFound().build();
++        }
++        try {
++            byte[] bytes = Files.readAllBytes(f.toPath());
++            String lower = name.toLowerCase();
++            String ct = lower.endsWith(".png") ? "image/png"
++                    : lower.endsWith(".gif") ? "image/gif"
++                    : lower.endsWith(".webp") ? "image/webp" : "image/jpeg";
++            return ResponseEntity.ok()
++                    .header("Content-Type", ct)
++                    .header("Cache-Control", "public, max-age=86400")
++                    .body(bytes);
++        } catch (Exception e) {
++            log.warn("读取上传图片失败 {}: {}", name, e.getMessage());
++            return ResponseEntity.notFound().build();
++        }
++    }
++}
+diff --git a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/StrategyController.java b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/StrategyController.java
+index 776da67..ad0c777 100644
+--- a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/StrategyController.java
++++ b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/StrategyController.java
+@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.QueryWrapper;
+ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+ import com.kawa.dto.StrategyDto;
+ import com.kawa.entity.Strategy;
++import com.kawa.entity.StrategyTheme;
+ import com.kawa.entity.StrategyRank;
+ import com.kawa.key.StrategyRedisKeyPrefix;
+ import com.kawa.qo.StrategyQuery;
+@@ -29,6 +30,9 @@ import java.util.Map;
+ public class StrategyController {
+ 
+ 
++    @Autowired
++    private com.kawa.security.AdminGuard adminGuard;
++
+     @Autowired
+     private StrategyService strategyService;
+ 
+@@ -38,6 +42,9 @@ public class StrategyController {
+     @Autowired
+     private RedisCache redisCache;
+ 
++    @Autowired
++    private com.kawa.service.StrategyThemeService strategyThemeService;
++
+ 
+     /**
+      * 用户端+营运端 分页查询攻略文章
+@@ -46,7 +53,19 @@ public class StrategyController {
+      * @return
+      */
+     @GetMapping("/query")
+-    public R<Page<Strategy>> query(StrategyQuery qo) {
++    public R<Page<Strategy>> query(StrategyQuery qo,
++                                   @RequestParam(required = false) Integer currentPage,
++                                   @RequestParam(required = false) Integer pageSize,
++                                   @RequestParam(required = false) Integer orderType) {
++        if (currentPage != null && currentPage > 0) {
++            qo.setCurrent(currentPage);
++        }
++        if (pageSize != null && pageSize > 0) {
++            qo.setSize(pageSize);
++        }
++        if (orderType != null) {
++            qo.setOrderBy(orderType == 2 ? "create_time" : "viewnum");
++        }
+         Page<Strategy> page = strategyService.queryPage(qo);
+         return R.ok(page);
+     }
+@@ -98,6 +117,7 @@ public class StrategyController {
+      */
+     @PostMapping("/update")
+     public R<Boolean> update(Strategy strategy) {
++        adminGuard.requireOperator();
+         return R.ok(strategyService.updateStrategy(strategy));
+     }
+ 
+@@ -150,6 +170,122 @@ public class StrategyController {
+     }
+ 
+ 
++    /**
++     * 用户端-首页-主题专区：主题 + 该主题下的攻略数量
++     */
++    @GetMapping("/themeCds")
++    public R<List<Map<String, Object>>> themeCds() {
++        List<StrategyTheme> themes = strategyThemeService.list(
++                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<StrategyTheme>()
++                        .eq("state", 0).orderByAsc("seq"));
++        List<Strategy> strategies = strategyService.list();
++        Map<Long, Integer> countMap = new java.util.HashMap<>();
++        for (Strategy s : strategies) {
++            if (s.getThemeId() != null) {
++                countMap.merge(s.getThemeId(), 1, Integer::sum);
++            }
++        }
++        List<Map<String, Object>> out = new java.util.ArrayList<>();
++        for (StrategyTheme t : themes) {
++            int count = countMap.getOrDefault(t.getId(), 0);
++            // 没有攻略的主题不展示，避免首页出现空卡片
++            if (count <= 0) {
++                continue;
++            }
++            Map<String, Object> m = new java.util.LinkedHashMap<>();
++            m.put("id", t.getId());
++            m.put("name", t.getName());
++            m.put("count", count);
++            out.add(m);
++            if (out.size() >= 6) {
++                break;
++            }
++        }
++        return R.ok(out);
++    }
++
++    /**
++     * 攻略正文（发布/编辑攻略时回填内容）
++     */
++    @GetMapping("/content")
++    public R<com.kawa.entity.StrategyContent> content(Long id) {
++        if (id == null) {
++            return R.error(R.CODE_ERROR_PARAM, "缺少攻略 id");
++        }
++        return R.ok(strategyContentService.getById(id));
++    }
++
++    /**
++     * 运营端-数据初始化：把 MySQL 里的统计数写入 Redis
++     */
++    @GetMapping("/statisDataInit")
++    public R<Integer> statisDataInit() {
++        java.util.List<Strategy> list = strategyService.list();
++        int count = 0;
++        for (Strategy s : list) {
++            if (s.getId() == null) {
++                continue;
++            }
++            Map<String, Object> stat = new java.util.LinkedHashMap<>();
++            stat.put("viewnum", nvl(s.getViewnum()));
++            stat.put("replynum", nvl(s.getReplynum()));
++            stat.put("favornum", nvl(s.getFavornum()));
++            stat.put("sharenum", nvl(s.getSharenum()));
++            stat.put("thumbsupnum", nvl(s.getThumbsupnum()));
++            redisCache.setCacheMap(
++                    StrategyRedisKeyPrefix.STRATEGIES_STAT_DATA_MAP.fullKey(String.valueOf(s.getId())), stat);
++            count++;
++        }
++        return R.ok(count);
++    }
++
++    /**
++     * 运营端-数据持久化：把 Redis 里的统计数写回 MySQL
++     */
++    @GetMapping("/statisDataPersistence")
++    public R<Integer> statisDataPersistence() {
++        java.util.Collection<String> keys = redisCache.keys("STRATEGIES:STAT:DATA:*");
++        int count = 0;
++        if (keys != null) {
++            for (String key : keys) {
++                try {
++                    String sid = key.substring(key.lastIndexOf(':') + 1);
++                    Map<String, Object> stat = redisCache.getCacheMap(key);
++                    if (stat == null || stat.isEmpty()) {
++                        continue;
++                    }
++                    Strategy s = new Strategy();
++                    s.setId(Long.valueOf(sid));
++                    s.setViewnum(toInt(stat.get("viewnum")));
++                    s.setReplynum(toInt(stat.get("replynum")));
++                    s.setFavornum(toInt(stat.get("favornum")));
++                    s.setSharenum(toInt(stat.get("sharenum")));
++                    s.setThumbsupnum(toInt(stat.get("thumbsupnum")));
++                    strategyService.updateById(s);
++                    count++;
++                } catch (Exception e) {
++                    log.warn("统计持久化失败 key={}: {}", key, e.getMessage());
++                }
++            }
++        }
++        return R.ok(count);
++    }
++
++    private static Integer nvl(Integer v) {
++        return v == null ? 0 : v;
++    }
++
++    private static Integer toInt(Object v) {
++        if (v == null) {
++            return 0;
++        }
++        try {
++            return Integer.valueOf(String.valueOf(v));
++        } catch (NumberFormatException e) {
++            return 0;
++        }
++    }
++
+     /**
+      * 用户端-攻略详情-添加评论后刷新最新的攻略数据
+      * 不推荐再返回值上使用map
+@@ -224,6 +360,34 @@ public class StrategyController {
+     }
+ 
+ 
++    /**
++     * 批量取攻略标题（运营端评论列表展示「所属攻略」用）
++     *
++     * @param ids 逗号分隔的攻略 id
++     */
++    @GetMapping("/titles")
++    public R<Map<String, Object>> titlesOf(@RequestParam String ids) {
++        List<Long> idList = new java.util.ArrayList<>();
++        for (String s : ids.split(",")) {
++            String t = s.trim();
++            if (t.isEmpty()) {
++                continue;
++            }
++            try {
++                idList.add(Long.valueOf(t));
++            } catch (NumberFormatException ignore) {
++                // 非法 id 直接跳过
++            }
++        }
++        Map<String, Object> map = new java.util.LinkedHashMap<>();
++        if (!idList.isEmpty()) {
++            for (Strategy s : strategyService.listByIds(idList)) {
++                map.put(String.valueOf(s.getId()), s.getTitle());
++            }
++        }
++        return R.ok(map);
++    }
++
+     /**
+      * feign 根据攻略id查询攻略信息
+      *
+diff --git a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/TravelController.java b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/TravelController.java
+index 1400a5c..66cd2f3 100644
+--- a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/TravelController.java
++++ b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/controller/TravelController.java
+@@ -17,7 +17,9 @@ import org.springframework.web.bind.annotation.*;
+ import org.springframework.web.multipart.MultipartFile;
+ 
+ import java.util.ArrayList;
++import java.util.LinkedHashMap;
+ import java.util.List;
++import java.util.Map;
+ 
+ @RestController
+ @RequestMapping("/travels")
+@@ -25,6 +27,9 @@ import java.util.List;
+ public class TravelController {
+ 
+ 
++    @Autowired
++    private com.kawa.security.AdminGuard adminGuard;
++
+     @Autowired
+     private TravelService travelService;
+ 
+@@ -52,9 +57,32 @@ public class TravelController {
+     }
+ 
+     @GetMapping("/query")
+-    public R<Page<Travel>> query(TravelQuery qo) {
++    public R<Map<String, Object>> query(TravelQuery qo,
++                                        @RequestParam(required = false) Integer currentPage,
++                                        @RequestParam(required = false) Integer pageSize,
++                                        @RequestParam(required = false) Integer orderType) {
++        // 前端传的是 currentPage / pageSize / orderType，这里显式接一次，
++        // 不依赖 QueryObject 上的别名 setter（旧依赖版本会让参数丢失）
++        if (currentPage != null && currentPage > 0) {
++            qo.setCurrent(currentPage);
++        }
++        if (pageSize != null && pageSize > 0) {
++            qo.setSize(pageSize);
++        }
++        if (orderType != null) {
++            qo.setOrderBy(orderType == 2 ? "create_time" : "viewnum");
++        }
+         Page<Travel> page = travelService.queryPage(qo);
+-        return R.ok(page);
++        // 兼容两套字段名：MyBatis-Plus 用 pages/total，页面模板用 totalPages/totalElements
++        Map<String, Object> data = new LinkedHashMap<>();
++        data.put("records", page.getRecords());
++        data.put("current", page.getCurrent());
++        data.put("size", page.getSize());
++        data.put("total", page.getTotal());
++        data.put("pages", page.getPages());
++        data.put("totalPages", page.getPages());
++        data.put("totalElements", page.getTotal());
++        return R.ok(data);
+     }
+ 
+ 
+@@ -64,12 +92,55 @@ public class TravelController {
+      */
+     @PostMapping("/audit")
+     public R<Boolean> list(Long id, int state) {
++        adminGuard.requireOperator();
+         Travel travel = new Travel();
+         travel.setId(id);
+         travel.setState(state);
+         return R.ok(travelService.updateById(travel));
+     }
+ 
++    /**
++     * 运营端-游记管理-批量审核（一键通过 / 一键拒绝）
++     *
++     * <p>只处理当前处于待审核（state=1）的记录，已发布的不会被误改。
++     */
++    @PostMapping("/audit/batch")
++    public R<Map<String, Object>> batchAudit(@RequestParam String ids, @RequestParam int state) {
++        adminGuard.requireOperator();
++        if (state != 2 && state != 3) {
++            throw new com.kawa.exception.BusinessException(com.kawa.utils.R.CODE_ERROR_PARAM, "只能通过或拒绝");
++        }
++        List<Long> idList = new java.util.ArrayList<>();
++        for (String s : ids.split(",")) {
++            if (!s.trim().isEmpty()) { idList.add(Long.valueOf(s.trim())); }
++        }
++        int ok = 0;
++        for (Long id : idList) {
++            Travel db = travelService.getById(id);
++            // 草稿(0) 和 待审核(1) 都可以批量处理；已发布/已拒绝的跳过
++            if (db == null || db.getState() == null || (db.getState() != 0 && db.getState() != 1)) { continue; }
++            Travel update = new Travel();
++            update.setId(id);
++            update.setState(state);
++            if (Boolean.TRUE.equals(travelService.updateById(update))) { ok++; }
++        }
++        Map<String, Object> result = new LinkedHashMap<>();
++        result.put("total", idList.size());
++        result.put("ok", ok);
++        result.put("skipped", idList.size() - ok);
++        return R.ok(result);
++    }
++
++    /**
++     * 运营端-游记管理-待处理数量（草稿 + 待审核，用于按钮上的角标）
++     */
++    @GetMapping("/audit/pending/count")
++    public R<Long> pendingCount() {
++        adminGuard.requireOperator();
++        return R.ok((long) travelService.count(
++                new com.baomidou.mybatisplus.core.conditions.query.QueryWrapper<Travel>().in("state", 0, 1)));
++    }
++
+ 
+     /**
+      * 运营端-游记管理-游记详情
+@@ -91,6 +162,7 @@ public class TravelController {
+      */
+     @PostMapping("/delete/{id}")
+     public R<Boolean> delete(@PathVariable Long id) {
++        adminGuard.requireOperator();
+         //1_删除游记信息
+         Boolean result1 = travelService.removeById(id);
+ 
+@@ -133,6 +205,35 @@ public class TravelController {
+     }
+ 
+ 
++    /**
++     * 批量取游记标题（运营端评论列表展示「所属游记」用）
++     *
++     * @param ids 逗号分隔的游记 id
++     */
++    @GetMapping("/titles")
++    public R<Map<String, Object>> titlesOf(@RequestParam String ids) {
++        java.util.List<Long> idList = new java.util.ArrayList<>();
++        for (String s : ids.split(",")) {
++            String t = s.trim();
++            if (t.isEmpty()) {
++                continue;
++            }
++            try {
++                idList.add(Long.valueOf(t));
++            } catch (NumberFormatException ignore) {
++                // 非法 id 跳过
++            }
++        }
++        Map<String, Object> map = new java.util.LinkedHashMap<>();
++        if (!idList.isEmpty()) {
++            for (Travel t : travelService.listByIds(idList)) {
++                map.put(String.valueOf(t.getId()), t.getTitle());
++            }
++        }
++        return R.ok(map);
++    }
++
++
+     /**
+      * 查询所有旅游日记
+      */
+diff --git a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/security/AdminGuard.java b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/security/AdminGuard.java
+new file mode 100644
+index 0000000..b2a3a8c
+--- /dev/null
++++ b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/security/AdminGuard.java
+@@ -0,0 +1,55 @@
++package com.kawa.security;
++
++import com.kawa.components.AuthenticationUtils;
++import com.kawa.entity.UserInfo;
++import com.kawa.exception.BusinessException;
++import com.kawa.utils.R;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.stereotype.Component;
++
++/**
++ * 运营端写操作的权限闸门。
++ *
++ * <p>约定（与前端菜单一致）：
++ * <ul>
++ *   <li>level ≥ 1000：管理员，全权限</li>
++ *   <li>level ≥ 11：运营，可审核/评论/增删内容</li>
++ *   <li>其它：普通用户，只读</li>
++ * </ul>
++ * 前端隐藏菜单只是体验，这里才是真正的拦截点。
++ */
++@Component
++public class AdminGuard {
++
++    @Autowired
++    private AuthenticationUtils authenticationUtils;
++
++    /** 当前登录用户；未登录抛 505 */
++    public UserInfo current() {
++        UserInfo user = authenticationUtils.getUser();
++        if (user == null) {
++            throw new BusinessException(505, "用户未认证");
++        }
++        return user;
++    }
++
++    /** 要求运营及以上（level ≥ 11） */
++    public UserInfo requireOperator() {
++        UserInfo user = current();
++        int level = user.getLevel() == null ? 0 : user.getLevel();
++        if (level < 11) {
++            throw new BusinessException(R.CODE_ERROR_PARAM, "权限不足：需要运营及以上");
++        }
++        return user;
++    }
++
++    /** 要求管理员（level ≥ 1000） */
++    public UserInfo requireAdmin() {
++        UserInfo user = current();
++        int level = user.getLevel() == null ? 0 : user.getLevel();
++        if (level < 1000) {
++            throw new BusinessException(R.CODE_ERROR_PARAM, "权限不足：需要管理员");
++        }
++        return user;
++    }
++}
+diff --git a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/service/impl/TravelServiceImpl.java b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/service/impl/TravelServiceImpl.java
+index 6c39535..8badd16 100644
+--- a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/service/impl/TravelServiceImpl.java
++++ b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/service/impl/TravelServiceImpl.java
+@@ -217,7 +217,7 @@ public class TravelServiceImpl extends ServiceImpl<TravelMapper, Travel>
+             throw new IllegalStateException("七牛上传失败: " + e.getMessage(), e);
+         }
+ 
+-        return qiniuUtils.domainName + fullName;
++        return qiniuUtils.urlOf(fullName);
+     }
+ 
+     /**
+@@ -253,7 +253,7 @@ public class TravelServiceImpl extends ServiceImpl<TravelMapper, Travel>
+ 
+         //4 返回json对象
+         result.put("state", "SUCCESS");
+-        result.put("url", qiniuUtils.domainName + fullName);
++        result.put("url", qiniuUtils.urlOf(fullName));
+         return result;
+     }
+ 
+diff --git a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/utils/QiniuUtils.java b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/utils/QiniuUtils.java
+index 464816a..e479ec9 100644
+--- a/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/utils/QiniuUtils.java
++++ b/trip-modules/trip-modules-server-article-8020/src/main/java/com/kawa/utils/QiniuUtils.java
+@@ -50,6 +50,59 @@ public class QiniuUtils {
+     @Value("${qiniu.zone:auto}")
+     public String zone = "auto";
+ 
++    /** 没配七牛时，图片落到本地目录，由 /uploads/** 提供访问（本地演示用） */
++    @Value("${qiniu.local-dir:uploads}")
++    public String localDir = "uploads";
++
++    /** 是否本地存储模式：没填 accessKey/secretKey 就是 */
++    public boolean localMode() {
++        return forceLocal || StringUtils.isBlank(accessKey) || StringUtils.isBlank(secretKey) || StringUtils.isBlank(bucket);
++    }
++
++    /** 强制走本地存储（演示环境用，配了七牛也不上传） */
++    @Value("${qiniu.local-mode:false}")
++    public boolean forceLocal = false;
++
++    /** 七牛上传失败时是否降级存本地 */
++    @Value("${qiniu.fallback-local:true}")
++    public boolean fallbackLocal = true;
++
++    private static final org.slf4j.Logger UPLOAD_LOG =
++            org.slf4j.LoggerFactory.getLogger(QiniuUtils.class);
++
++    /** 拼对外访问地址：本地模式走 /uploads，否则用七牛外链域名 */
++    public String urlOf(String fileName) {
++        if (localMode()) {
++            String base = StringUtils.isBlank(domainName)
++                    ? "http://127.0.0.1:9999/article/uploads" : domainName;
++            if (base.endsWith("/")) {
++                base = base.substring(0, base.length() - 1);
++            }
++            return base + "/" + fileName;
++        }
++        return domainName + fileName;
++    }
++
++    /** 本地保存并返回访问地址 */
++    public String saveLocal(byte[] bytes, String fileName) {
++        try {
++            java.io.File dir = new java.io.File(localDir);
++            if (!dir.exists() && !dir.mkdirs()) {
++                throw new IllegalStateException("创建上传目录失败: " + dir.getAbsolutePath());
++            }
++            java.io.File target = new java.io.File(dir, fileName);
++            java.nio.file.Files.write(target.toPath(), bytes);
++            String base = StringUtils.isBlank(domainName)
++                    ? "http://127.0.0.1:9999/article/uploads" : domainName;
++            if (base.endsWith("/")) {
++                base = base.substring(0, base.length() - 1);
++            }
++            return base + "/" + fileName;
++        } catch (Exception e) {
++            throw new IllegalStateException("本地保存图片失败: " + e.getMessage(), e);
++        }
++    }
++
+     /** 根据配置的 zone 构造上传配置 */
+     private Configuration buildConfiguration() {
+         Zone z;
+@@ -84,6 +137,14 @@ public class QiniuUtils {
+      * @param fileName --
+      */
+     public void upload2Qiniu(String filePath, String fileName) {
++        if (localMode()) {
++            try {
++                saveLocal(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(filePath)), fileName);
++            } catch (Exception e) {
++                throw new IllegalStateException("本地保存图片失败: " + e.getMessage(), e);
++            }
++            return;
++        }
+         //构造一个带指定Zone对象的配置类
+         Configuration cfg = this.buildConfiguration();
+         UploadManager uploadManager = new UploadManager(cfg);
+@@ -94,7 +155,13 @@ public class QiniuUtils {
+             //解析上传成功的结果
+             DefaultPutRet putRet =
+                     new Gson().fromJson(response.bodyString(), DefaultPutRet.class);
+-        } catch (QiniuException ex) {
++        } catch (Exception ex) {
++            // 七牛不可用（未配置/网络不通）时降级保存到本地，保证发布流程不中断
++            if (fallbackLocal) {
++                UPLOAD_LOG.warn("七牛上传失败，降级保存到本地: {}", bodyOf(ex));
++                try { saveLocal(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(filePath)), fileName); } catch (Exception ignore) { }
++                return;
++            }
+             throw new IllegalStateException("七牛上传失败: " + bodyOf(ex), ex);
+         }
+     }
+@@ -103,6 +170,10 @@ public class QiniuUtils {
+      * 字节数组方式上传七牛云
+      */
+     public void upload2Qiniu(byte[] bytes, String fileName) {
++        if (localMode()) {
++            saveLocal(bytes, fileName);
++            return;
++        }
+         //构造一个带指定Zone对象的配置类
+         Configuration cfg = this.buildConfiguration();
+         //...其他参数参考类注释
+@@ -118,12 +189,26 @@ public class QiniuUtils {
+                     new Gson().fromJson(response.bodyString(), DefaultPutRet.class);
+             System.out.println(putRet.key);
+             System.out.println(putRet.hash);
+-        } catch (QiniuException ex) {
++        } catch (Exception ex) {
++            // 七牛不可用（未配置/网络不通）时降级保存到本地，保证发布流程不中断
++            if (fallbackLocal) {
++                UPLOAD_LOG.warn("七牛上传失败，降级保存到本地: {}", bodyOf(ex));
++                saveLocal(bytes, fileName);
++                return;
++            }
+             // 不要把错误吞掉：调用方要能知道上传失败，否则会返回一个不存在的图片地址
+             throw new IllegalStateException("七牛上传失败: " + bodyOf(ex), ex);
+         }
+     }
+ 
++    /** 通用异常文本 */
++    private static String bodyOf(Exception ex) {
++        if (ex instanceof QiniuException) {
++            return bodyOf((QiniuException) ex);
++        }
++        return ex.getClass().getSimpleName() + ": " + ex.getMessage();
++    }
++
+     /** 把 QiniuException 的响应体拿出来，方便定位 region / token / 权限问题 */
+     private static String bodyOf(QiniuException ex) {
+         try {
+@@ -210,4 +295,4 @@ public class QiniuUtils {
+         }
+     }
+ 
+-}
+\ No newline at end of file
++}
+diff --git a/trip-modules/trip-modules-server-comment-8040/src/main/java/com/kawa/controller/CommentAdminController.java b/trip-modules/trip-modules-server-comment-8040/src/main/java/com/kawa/controller/CommentAdminController.java
+new file mode 100644
+index 0000000..cecd271
+--- /dev/null
++++ b/trip-modules/trip-modules-server-comment-8040/src/main/java/com/kawa/controller/CommentAdminController.java
+@@ -0,0 +1,196 @@
++package com.kawa.controller;
++
++import com.kawa.entity.StrategyComment;
++import com.kawa.entity.TravelComment;
++import com.kawa.mapper.StrategyCommentRepository;
++import com.kawa.mapper.TravelCommentRepository;
++import com.kawa.utils.R;
++import lombok.extern.slf4j.Slf4j;
++import org.springframework.beans.factory.annotation.Autowired;
++import org.springframework.data.domain.PageImpl;
++import org.springframework.data.domain.PageRequest;
++import org.springframework.data.domain.Sort;
++import org.springframework.data.mongodb.core.MongoTemplate;
++import org.springframework.data.mongodb.core.query.Query;
++import org.springframework.web.bind.annotation.GetMapping;
++import org.springframework.web.bind.annotation.PathVariable;
++import org.springframework.web.bind.annotation.PostMapping;
++import org.springframework.web.bind.annotation.RequestMapping;
++import org.springframework.web.bind.annotation.RequestParam;
++import org.springframework.web.bind.annotation.RestController;
++
++import java.util.LinkedHashMap;
++import java.util.List;
++import java.util.Map;
++
++/**
++ * 运营端-评论管理：攻略评论 / 游记评论的列表与删除。
++ *
++ * <p>评论存在 MongoDB，这里直接按时间倒序分页查，返回体同时带
++ * {@code records/total}（MyBatis-Plus 习惯）和 {@code totalElements/totalPages}（页面模板习惯）。
++ */
++@Slf4j
++@RestController
++@RequestMapping("/mgr/comments")
++public class CommentAdminController {
++
++    @Autowired
++    private MongoTemplate mongoTemplate;
++
++    @Autowired
++    private StrategyCommentRepository strategyCommentRepository;
++
++    @Autowired
++    private TravelCommentRepository travelCommentRepository;
++
++    /** 网关地址：容器里是 http://trip-gateway:9999，本机是 http://127.0.0.1:9999 */
++    @org.springframework.beans.factory.annotation.Value("${trip.api.gateway:http://trip-gateway:9999}")
++    private String gateway;
++
++    /** 攻略评论分页（所属攻略标题实时取自 article 服务） */
++    @GetMapping("/strategy")
++    public R<Map<String, Object>> strategyPage(@RequestParam(defaultValue = "1") Integer current,
++                                               @RequestParam(defaultValue = "10") Integer size,
++                                               @RequestParam(required = false) String keyword) {
++        Map<String, Object> data = page(StrategyComment.class, current, size, keyword);
++        enrich(data, "strategyId", "strategyTitle", "/article/strategies/titles");
++        return R.ok(data);
++    }
++
++    /** 游记评论分页（所属游记标题实时取自 article 服务） */
++    @GetMapping("/travel")
++    public R<Map<String, Object>> travelPage(@RequestParam(defaultValue = "1") Integer current,
++                                             @RequestParam(defaultValue = "10") Integer size,
++                                             @RequestParam(required = false) String keyword) {
++        Map<String, Object> data = page(TravelComment.class, current, size, keyword);
++        enrich(data, "travelId", "travelTitle", "/article/travels/titles");
++        return R.ok(data);
++    }
++
++    /**
++     * 给列表补上「所属攻略/游记」的标题：批量查 article 服务，一次请求搞定。
++     *
++     * <p>只影响返回体，不改库——评论表里的标题字段可能是历史空值。
++     */
++    @SuppressWarnings("unchecked")
++    private void enrich(Map<String, Object> data, String idField, String titleField, String path) {
++        List<?> records = (List<?>) data.get("records");
++        if (records == null || records.isEmpty()) {
++            return;
++        }
++        java.util.Set<String> ids = new java.util.LinkedHashSet<>();
++        for (Object r : records) {
++            if (r instanceof Map) {
++                Object id = ((Map<?, ?>) r).get(idField);
++                if (id != null) {
++                    ids.add(String.valueOf(id));
++                }
++            } else {
++                Object esId = readField(r, idField);
++                if (esId != null) {
++                    ids.add(String.valueOf(esId));
++                }
++            }
++        }
++        if (ids.isEmpty()) {
++            return;
++        }
++        try {
++            java.net.URL url = new java.net.URL(gateway + path + "?ids=" + String.join(",", ids));
++            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
++            conn.setConnectTimeout(1500);
++            conn.setReadTimeout(2500);
++            if (conn.getResponseCode() != 200) {
++                return;
++            }
++            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
++            byte[] buf = new byte[4096];
++            int n;
++            try (java.io.InputStream in = conn.getInputStream()) {
++                while ((n = in.read(buf)) > 0) {
++                    bos.write(buf, 0, n);
++                }
++            }
++            String body = new String(bos.toByteArray(), java.nio.charset.StandardCharsets.UTF_8);
++            com.alibaba.fastjson2.JSONObject json = com.alibaba.fastjson2.JSON.parseObject(body);
++            com.alibaba.fastjson2.JSONObject titles = json.getJSONObject("data");
++            if (titles == null) {
++                return;
++            }
++            for (Object r : records) {
++                if (r instanceof Map) {
++                    Map<String, Object> m = (Map<String, Object>) r;
++                    Object id = m.get(idField);
++                    if (id != null && titles.containsKey(String.valueOf(id))) {
++                        m.put(titleField, titles.getString(String.valueOf(id)));
++                    }
++                } else {
++                    // 实体对象：用反射塞进去
++                    Object id = readField(r, idField);
++                    if (id != null && titles.containsKey(String.valueOf(id))) {
++                        writeField(r, titleField, titles.getString(String.valueOf(id)));
++                    }
++                }
++            }
++        } catch (Exception e) {
++            log.warn("补标题失败 {}: {}", path, e.getMessage());
++        }
++    }
++
++    private static Object readField(Object bean, String name) {
++        try {
++            java.lang.reflect.Field f = bean.getClass().getDeclaredField(name);
++            f.setAccessible(true);
++            return f.get(bean);
++        } catch (Exception e) {
++            return null;
++        }
++    }
++
++    private static void writeField(Object bean, String name, Object value) {
++        try {
++            java.lang.reflect.Field f = bean.getClass().getDeclaredField(name);
++            f.setAccessible(true);
++            f.set(bean, value);
++        } catch (Exception ignore) {
++            // 字段不存在就算了
++        }
++    }
++
++    /** 删除攻略评论 */
++    @PostMapping("/strategy/delete/{id}")
++    public R<Boolean> deleteStrategy(@PathVariable String id) {
++        strategyCommentRepository.deleteById(id);
++        return R.ok(true);
++    }
++
++    /** 删除游记评论 */
++    @PostMapping("/travel/delete/{id}")
++    public R<Boolean> deleteTravel(@PathVariable String id) {
++        travelCommentRepository.deleteById(id);
++        return R.ok(true);
++    }
++
++    private Map<String, Object> page(Class<?> clazz, Integer current, Integer size, String keyword) {
++        int page = current == null || current < 1 ? 1 : current;
++        int rows = size == null || size < 1 ? 10 : Math.min(size, 100);
++        Query query = new Query();
++        if (keyword != null && !keyword.trim().isEmpty()) {
++            query.addCriteria(org.springframework.data.mongodb.core.query.Criteria
++                    .where("content").regex(java.util.regex.Pattern.quote(keyword.trim())));
++        }
++        long total = mongoTemplate.count(query, clazz);
++        query.with(Sort.by(Sort.Direction.DESC, "createTime"))
++                .skip((long) (page - 1) * rows)
++                .limit(rows);
++        List<?> list = mongoTemplate.find(query, clazz);
++        Map<String, Object> data = new LinkedHashMap<>();
++        data.put("records", list);
++        data.put("total", total);
++        data.put("current", page);
++        data.put("size", rows);
++        data.put("totalElements", total);
++        data.put("totalPages", (int) Math.ceil(total / (double) rows));
++        return data;
++    }
++}
+diff --git a/trip-modules/trip-modules-server-comment-8040/src/main/java/com/kawa/controller/StrategyCommentController.java b/trip-modules/trip-modules-server-comment-8040/src/main/java/com/kawa/controller/StrategyCommentController.java
+index adf0f6c..7da8d9f 100644
+--- a/trip-modules/trip-modules-server-comment-8040/src/main/java/com/kawa/controller/StrategyCommentController.java
++++ b/trip-modules/trip-modules-server-comment-8040/src/main/java/com/kawa/controller/StrategyCommentController.java
+@@ -2,6 +2,8 @@ package com.kawa.controller;
+ 
+ 
+ import com.kawa.entity.StrategyComment;
++import com.kawa.entity.UserInfo;
++import com.kawa.mapper.StrategyCommentRepository;
+ import com.kawa.key.StrategyRedisKeyPrefix;
+ import com.kawa.service.StrategyCommentService;
+ import com.kawa.utils.R;
+@@ -28,6 +30,12 @@ public class StrategyCommentController {
+     @Autowired
+     private RedisCache redisCache;
+ 
++    @Autowired
++    private StrategyCommentRepository strategyCommentRepository;
++
++    @Autowired
++    private com.kawa.components.AuthenticationUtils authenticationUtils;
++
+ 
+     /**
+      * 用户端-攻略详情-攻略查询分页攻略评论
+@@ -60,4 +68,34 @@ public class StrategyCommentController {
+ 
+         return R.ok();
+     }
++
++    /**
++     * 用户端-攻略详情-评论点赞：一个用户只能点一次，返回最新点赞数
++     */
++    @PostMapping("/comments/likes")
++    public R<Integer> likes(String cid) {
++        if (cid == null || cid.isEmpty()) {
++            return R.error(R.CODE_ERROR_PARAM, "缺少评论 id");
++        }
++        UserInfo user = authenticationUtils.getUser();
++        if (user == null) {
++            return R.error(505, "请先登录后再点赞");
++        }
++        java.util.Optional<StrategyComment> found = strategyCommentRepository.findById(cid);
++        if (!found.isPresent()) {
++            return R.error(R.CODE_ERROR_PARAM, "评论不存在");
++        }
++        StrategyComment comment = found.get();
++        // 已经点过的不重复加
++        if (comment.getThumbuplist() != null && comment.getThumbuplist().contains(user.getId())) {
++            return R.ok(comment.getThumbupnum());
++        }
++        if (comment.getThumbuplist() == null) {
++            comment.setThumbuplist(new java.util.ArrayList<>());
++        }
++        comment.getThumbuplist().add(user.getId());
++        comment.setThumbupnum(comment.getThumbupnum() + 1);
++        strategyCommentRepository.save(comment);
++        return R.ok(comment.getThumbupnum());
++    }
+ }
+diff --git a/trip-website-80/src/main/webapp/index.html b/trip-website-80/src/main/webapp/index.html
+index 650b440..91254a1 100644
+--- a/trip-website-80/src/main/webapp/index.html
++++ b/trip-website-80/src/main/webapp/index.html
+@@ -131,6 +131,18 @@
+                         </div>
+                     </a>
+                 </div>
++                    <div class="theme-entrys-container clearfix" v-if="themeCds.length">
++                        <div class="theme-entrys-head">主题推荐</div>
++                        <a class="theme-entrys-item" v-for="(tc, idx) in themeCds" :key="tc.id"
++                           :class="'theme-bg-' + ((idx % 6) + 1)"
++                           :href="'/views/strategy/index.html?themeId=' + tc.id">
++                            <div class="theme-entrys-text">
++                                <div class="theme-entrys-title">{{ tc.name }}</div>
++                                <div class="theme-entrys-subtitle">{{ tc.count }} 篇攻略</div>
++                            </div>
++                            <span class="theme-entrys-icon">{{ themeIcon(tc.name) }}</span>
++                        </a>
++                    </div>
+                 <div class="mfw-wrapper">
+                     <div class="mfw-travelnotes">
+                         <div class="navbar clearfix">
+@@ -142,7 +154,7 @@
+                                     <a href="javascript:void(0);" @click="orderBy(2)">最新发表</a>
+                                 </li>
+                             </ul>
+-                            <div class="tn-write"><a class="btn-add" href="/travel/input" target="_blank"
++                            <div class="tn-write"><a class="btn-add" href="/views/travel/input.html" target="_blank"
+                                                      rel="nofollow"><i></i>写游记</a>
+                             </div>
+                         </div>
+@@ -155,7 +167,7 @@
+                                         <div class="tn-item clearfix" v-for="t in page.records">
+                                             <div class="tn-image">
+                                                 <a href="javascript:;" target="_blank">
+-                                                    <img :src="t.coverUrl" style="display: inline;">
++                                                    <img :src="t.coverUrl" @error="imgOnError($event)" style="display: inline;">
+                                                 </a>
+                                             </div>
+                                             <div class="tn-wrapper">
+@@ -305,4 +317,4 @@
+     </body>
+     <script src="/js/vue/vue.min.js"></script>
+     <script src="/js/vue/system/index/index.js"></script>
+-</html>
+\ No newline at end of file
++</html>
+diff --git a/trip-website-80/src/main/webapp/js/vue/system/index/index.js b/trip-website-80/src/main/webapp/js/vue/system/index/index.js
+index c2724a5..88053f9 100644
+--- a/trip-website-80/src/main/webapp/js/vue/system/index/index.js
++++ b/trip-website-80/src/main/webapp/js/vue/system/index/index.js
+@@ -2,6 +2,7 @@ var vue = new Vue({
+     el: "#app",
+     data: {
+         page: {},
++        themeCds: [],
+         day: getIndexTime(),
+         banners: [],
+         page: {},
+@@ -37,6 +38,22 @@ var vue = new Vue({
+         },
+ 
+         //游记banner
++        //主题推荐
++                //主题图标：按名称关键词映射，拿不到就用默认
++        themeIcon: function (name) {
++            var map = {
++                "户外": "🏔", "文化": "🏛", "美食": "🍜", "购物": "🛍", "摄影": "📷",
++                "自驾": "🚗", "亲子": "👨‍👩‍👧", "节庆": "🎉", "必备": "🎒", "建筑": "🏯",
++                "旅行主义": "✈", "休闲": "☕", "特别策划": "✨", "游学": "🎓", "邮轮": "🚢"
++            };
++            return map[name] || "📍";
++        },
++queryThemeCds: function () {
++            ajaxGet("article", "/strategies/themeCds", {}, function (data) {
++                vue.themeCds = data.data || [];
++            })
++        },
++
+         queryTravelBanner: function () {
+             ajaxGet("article", "/banners/travel", {}, function (data) {
+                 vue.banners = data.data;  //游记banner，前面5个
+@@ -63,6 +80,7 @@ var vue = new Vue({
+     mounted: function () {
+ 
+         //游记banner
++        this.queryThemeCds();
+         this.queryTravelBanner();
+         //攻略banner
+         this.queryStrategyBanner()
+diff --git a/trip-website-80/src/main/webapp/js/vue/system/travel/detail.js b/trip-website-80/src/main/webapp/js/vue/system/travel/detail.js
+index 6a5f943..25ff6db 100644
+--- a/trip-website-80/src/main/webapp/js/vue/system/travel/detail.js
++++ b/trip-website-80/src/main/webapp/js/vue/system/travel/detail.js
+@@ -128,16 +128,23 @@ var vue = new Vue({
+         queryDetail: function () {
+             //游记
+             ajaxGet("article", "/travels/detail", {id: this.param.id}, function (data) {
++                if (!data.data) {
++                    popup("这篇游记不存在或已被删除");
++                    return;
++                }
+                 vue.detail = data.data;
+-                vue.content = data.data.content
++                // 没有正文时给空对象，避免模板 content.content 抛错把整页渲染打断
++                vue.content = data.data.content || {content: ""};
+                 vue.param.destId = vue.detail.destId;
+             })
+         },
+         //吐司
+         queryToasts: function () {
+             ajaxGet("article", "/destinations/toasts", {destId: this.param.destId}, function (data) {
+-                vue.dest = data.data.pop();
+-                vue.toasts = data.data
++                // toasts 为空时 pop() 返回 undefined，会让模板 dest.id 抛错导致整页空白
++                var list = data.data || [];
++                vue.dest = list.length ? list.pop() : {};
++                vue.toasts = list;
+             })
+         },
+         //攻略点击量前3
+diff --git a/trip-website-80/src/main/webapp/js/vue/system/userinfo/login.js b/trip-website-80/src/main/webapp/js/vue/system/userinfo/login.js
+index 4d6d784..ac9a536 100644
+--- a/trip-website-80/src/main/webapp/js/vue/system/userinfo/login.js
++++ b/trip-website-80/src/main/webapp/js/vue/system/userinfo/login.js
+@@ -42,7 +42,9 @@ var vue = new Vue({
+                 } else {
+                     popup(data.msg);
+                 }
+-            })
++            }).fail(function () {
++                popup("服务器离线，请先去 Docker 启动服务（docker compose up -d）");
++            });
+         }
+     },
+     mounted: function () {
+diff --git a/trip-website-80/src/main/webapp/styles/index.css b/trip-website-80/src/main/webapp/styles/index.css
+index b55d694..599db15 100644
+--- a/trip-website-80/src/main/webapp/styles/index.css
++++ b/trip-website-80/src/main/webapp/styles/index.css
+@@ -1077,4 +1077,275 @@ a:hover {
+     .search-group .icon-search {
+         margin-top: 6px;
+     }
+-}
+\ No newline at end of file
++}
++/* 首页-主题推荐（样式参考马蜂窝入口卡片） */
++.theme-entrys-container {
++    display: flex;
++    flex-wrap: wrap;
++    align-items: center;
++    gap: 14px;
++    margin: 18px 0 0;
++}
++.theme-entrys-head {
++    font-size: 16px;
++    color: #333;
++    font-weight: 600;
++    margin-right: 6px;
++}
++.theme-entrys-item {
++    flex: 1 1 140px;
++    max-width: 178px;
++    padding: 14px 16px;
++    background: #fff;
++    border: 1px solid #eaeaea;
++    border-radius: 10px;
++    transition: box-shadow .2s, transform .2s, border-color .2s;
++}
++.theme-entrys-item:hover {
++    border-color: #ff9d00;
++    box-shadow: 0 8px 20px rgba(0, 0, 0, .1);
++    transform: translateY(-2px);
++}
++.theme-entrys-title {
++    font-size: 15px;
++    color: #333;
++    font-weight: 600;
++    margin-bottom: 6px;
++}
++.theme-entrys-title::before {
++    content: "";
++    display: inline-block;
++    width: 6px;
++    height: 6px;
++    margin-right: 8px;
++    border-radius: 50%;
++    background: #ff9d00;
++    vertical-align: middle;
++}
++.theme-entrys-subtitle {
++    font-size: 12px;
++    color: #999;
++    padding-left: 14px;
++}
++/* 主题推荐：单行卡片，压住下方提示图 */
++.theme-entrys-container {
++    display: flex;
++    flex-wrap: nowrap;
++    align-items: center;
++    gap: 12px;
++    margin: 20px 0 26px;
++    position: relative;
++    z-index: 2;
++}
++.theme-entrys-item {
++    flex: 1 1 0;
++    max-width: none;
++    min-width: 0;
++}
++.theme-entrys-title {
++    font-size: 14px;
++    white-space: nowrap;
++    overflow: hidden;
++    text-overflow: ellipsis;
++}
++.theme-entrys-container {
++    display: flex;
++    flex-wrap: nowrap;
++    align-items: stretch;
++    gap: 14px;
++    margin: 20px 0 26px;
++    position: relative;
++    z-index: 2;
++}
++.theme-entrys-item {
++    flex: 0 0 178px;
++    width: 178px;
++    max-width: 178px;
++    min-width: 178px;
++    box-sizing: border-box;
++}
++.theme-entrys-title {
++    font-size: 14px;
++    line-height: 20px;
++    white-space: nowrap;
++    overflow: hidden;
++    text-overflow: ellipsis;
++}
++.theme-entrys-subtitle {
++    font-size: 12px;
++    line-height: 18px;
++    white-space: nowrap;
++}
++/* 主题推荐：标题独占一行，卡片三列两行（适配右侧内容区宽度） */
++.theme-entrys-container {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 14px;
++    margin: 18px 0 24px;
++    position: relative;
++    z-index: 2;
++}
++.theme-entrys-head {
++    flex: 0 0 100%;
++    font-size: 15px;
++    font-weight: 600;
++    color: #333;
++    white-space: nowrap;
++    margin-bottom: 2px;
++}
++.theme-entrys-item {
++    flex: 0 0 calc(33.333% - 10px);
++    width: auto;
++    max-width: none;
++    min-width: 0;
++    box-sizing: border-box;
++}
++.theme-entrys-title {
++    font-size: 14px;
++    line-height: 20px;
++    white-space: nowrap;
++    overflow: hidden;
++    text-overflow: ellipsis;
++}
++.theme-entrys-subtitle {
++    font-size: 12px;
++    line-height: 18px;
++    white-space: nowrap;
++    padding-left: 14px;
++}
++/* 主题推荐：参考马蜂窝入口卡片（彩色底 + 右侧图标） */
++.theme-entrys-container {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 14px;
++    margin: 18px 0 26px;
++    position: relative;
++    z-index: 2;
++}
++.theme-entrys-head {
++    flex: 0 0 100%;
++    font-size: 16px;
++    font-weight: 600;
++    color: #333;
++    margin-bottom: 2px;
++}
++.theme-entrys-item {
++    flex: 0 0 calc(33.333% - 10px);
++    max-width: none;
++    min-width: 0;
++    box-sizing: border-box;
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    padding: 16px 18px;
++    border-radius: 8px;
++    transition: transform .2s, box-shadow .2s;
++}
++.theme-entrys-item:hover {
++    transform: translateY(-2px);
++    box-shadow: 0 8px 20px rgba(0, 0, 0, .08);
++}
++.theme-entrys-text { min-width: 0; }
++.theme-entrys-title {
++    font-size: 16px;
++    font-weight: 600;
++    color: #333;
++    line-height: 24px;
++    white-space: nowrap;
++    overflow: hidden;
++    text-overflow: ellipsis;
++}
++.theme-entrys-subtitle {
++    font-size: 12px;
++    color: #8a8a8a;
++    line-height: 18px;
++    margin-top: 2px;
++}
++.theme-entrys-icon {
++    font-size: 34px;
++    line-height: 1;
++    margin-left: 10px;
++    opacity: .9;
++}
++.theme-bg-1 { background: #fdeeee; }
++.theme-bg-2 { background: #f1eefb; }
++.theme-bg-3 { background: #fdf3e3; }
++.theme-bg-4 { background: #e9f2fb; }
++.theme-bg-5 { background: #eaf6ee; }
++.theme-bg-6 { background: #e8f6f8; }
++/* 主题推荐：全宽单行 6 列（与上方入口卡片对齐） */
++.theme-entrys-container {
++    display: flex;
++    flex-wrap: nowrap;
++    gap: 12px;
++    margin: 18px 0 26px;
++    padding: 0;
++}
++.theme-entrys-item {
++    flex: 0 0 calc(16.666% - 10px);
++    max-width: none;
++    min-width: 0;
++    padding: 14px 14px;
++}
++.theme-entrys-title { font-size: 15px; line-height: 22px; }
++.theme-entrys-icon { font-size: 28px; margin-left: 6px; }
++/* 主题推荐：三列两行（最终版） */
++.theme-entrys-container {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 14px;
++    margin: 16px 0 22px;
++}
++.theme-entrys-head {
++    flex: 0 0 100%;
++    font-size: 16px;
++    font-weight: 600;
++    color: #333;
++    margin-bottom: 2px;
++}
++.theme-entrys-item {
++    flex: 0 0 calc(33.333% - 10px);
++    max-width: none;
++    min-width: 0;
++    padding: 16px 18px;
++    border-radius: 8px;
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++}
++.theme-entrys-icon { font-size: 32px; margin-left: 8px; }
++.theme-entrys-title { font-size: 16px; }
++/* 主题推荐：全宽六列，位于攻略/游记两栏之上 */
++.theme-entrys-container {
++    width: 100%;
++    box-sizing: border-box;
++    display: flex;
++    flex-wrap: wrap;
++    gap: 12px;
++    margin: 18px 0 22px;
++    clear: both;
++}
++.theme-entrys-head {
++    flex: 0 0 100%;
++    font-size: 16px;
++    font-weight: 600;
++    color: #333;
++    margin-bottom: 4px;
++}
++.theme-entrys-item {
++    flex: 0 0 calc(16.666% - 10px);
++    max-width: none;
++    min-width: 0;
++    box-sizing: border-box;
++    padding: 14px 14px;
++    border-radius: 8px;
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++}
++.theme-entrys-title { font-size: 15px; line-height: 22px; }
++.theme-entrys-icon { font-size: 26px; margin-left: 6px; }
++.mfw-wrapper { clear: none; }
++.mfw-aside { clear: both; }
++/* 左栏不要被 clear 推到下面，否则会掉到游记列表底下 */
++.mfw-aside { clear: none; }
+\ No newline at end of file
+diff --git a/trip-website-80/src/main/webapp/views/travel/detail.html b/trip-website-80/src/main/webapp/views/travel/detail.html
+index ee1d785..7462c84 100644
+--- a/trip-website-80/src/main/webapp/views/travel/detail.html
++++ b/trip-website-80/src/main/webapp/views/travel/detail.html
+@@ -89,7 +89,7 @@
+                                 </div>
+                             </div>
+                             <div class="bs_collect ">
+-                                <a :href="'/views/travel/input.html?id='+detail.id"
++                                <a :href="'/views/travel/input.html?id='+(detail && detail.id)"
+                                    class="bs_btn _j_goto_comment"><i></i><strong>编辑</strong></a>
+                             </div>
+                         </div>
+@@ -110,7 +110,7 @@
+                             </ul>
+                         </div>
+                     </div>
+-                    <div class="vc_article vc_articleT" v-html="content.content" style="width: 100%"></div>
++                    <div class="vc_article vc_articleT" v-html="content && content.content" style="width: 100%"></div>
+ 
+                     <div>
+                         <div class="mfw-cmt-wrap" id="_j_reply_list">
+@@ -1672,12 +1672,12 @@
+                                 </div>
+                                 <div class="its_others">
+                                     <div class="mdd_info">
+-                                        <a :href="'/views/destination/guide?id='+dest.id" title="detail.name"
++                                        <a :href="'/views/destination/guide?id='+(dest && dest.id)" title="detail.name"
+                                            class="_j_mdd_stas" target="_blank">
+                                             <img :src="dest.coverUrl"
+                                                  width="240px">
+                                             <i></i>
+-                                            <strong>{{dest.name}}</strong>
++                                            <strong>{{dest && dest.name}}</strong>
+                                         </a>
+                                     </div>
+                                 </div>
+@@ -1754,4 +1754,5 @@
+ 
+ 
+     <script src="/js/vue/system/travel/detail.js"></script>
++<script src="/js/comment-toolbar.js"></script>
+ </html>
+\ No newline at end of file

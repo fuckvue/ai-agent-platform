@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>文档知识库 · 导入 Word / PDF</title>
+<style>
+  :root { --bg:#f4faf7; --card:#fff; --bd:#dcf0e3; --tx:#1f2d27; --mu:#6b7f75; --gr:#16a34a; --gr2:#22c55e; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--tx);
+         font-family:"Microsoft YaHei","Segoe UI",system-ui,sans-serif; padding:32px 20px; }
+  .wrap { max-width:880px; margin:0 auto; }
+  h1 { font-size:20px; margin:0 0 6px; }
+  .sub { color:var(--mu); font-size:13px; margin-bottom:20px; }
+  .card { background:var(--card); border:1px solid var(--bd); border-radius:14px; padding:18px; margin-bottom:16px;
+          box-shadow:0 2px 10px rgba(20,83,45,.04); }
+  .drop { border:2px dashed var(--bd); border-radius:12px; padding:26px; text-align:center; color:var(--mu);
+          transition:.15s; cursor:pointer; background:#fbfefc; }
+  .drop:hover, .drop.over { border-color:var(--gr2); background:#f0fdf4; color:var(--gr); }
+  .drop b { color:var(--gr); }
+  .row { display:flex; gap:10px; align-items:center; margin-top:12px; flex-wrap:wrap; }
+  input[type=file] { display:none; }
+  button { border:0; border-radius:10px; padding:9px 18px; font-size:13px; cursor:pointer;
+           background:linear-gradient(135deg,var(--gr2),var(--gr)); color:#fff; font-weight:600; }
+  button:disabled { opacity:.55; cursor:not-allowed; }
+  button.ghost { background:#fff; color:var(--gr); border:1px solid var(--bd); font-weight:500; }
+  .hint { font-size:12px; color:var(--mu); }
+  table { width:100%; border-collapse:collapse; font-size:13px; }
+  th, td { text-align:left; padding:8px 10px; border-bottom:1px solid var(--bd); }
+  th { color:var(--mu); font-weight:500; font-size:12px; }
+  tr:last-child td { border-bottom:0; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:999px; font-size:11px; background:#e8f7ee; color:#14532d; }
+  .del { color:#c0392b; cursor:pointer; font-size:12px; }
+  .stat { font-size:13px; color:var(--mu); margin-bottom:10px; }
+  .msg { font-size:13px; margin-top:10px; }
+  .ok { color:var(--gr); } .err { color:#c0392b; }
+  .bar { height:6px; background:#eef7f1; border-radius:3px; overflow:hidden; margin-top:10px; display:none; }
+  .bar i { display:block; height:100%; width:0; background:var(--gr2); transition:.2s; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>📚 文档知识库</h1>
+  <div class="sub">上传 Word / PDF / TXT / MD，自动切块向量化。上传后在 <a href="/ai/">/ai/</a> 用自然语言提问即可引用本文档回答。</div>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      把文件拖到这里，或 <b>点击选择</b><br>
+      <span class="hint">支持 pdf / docx / txt / md，单个不超过 30MB</span>
+    </div>
+    <input type="file" id="file" accept=".pdf,.docx,.txt,.md">
+    <div class="bar" id="bar"><i></i></div>
+    <div class="row">
+      <button id="pick">选择文件上传</button>
+      <button class="ghost" id="refresh">刷新列表</button>
+      <span class="hint" id="tip"></span>
+    </div>
+    <div class="msg" id="msg"></div>
+  </div>
+
+  <div class="card">
+    <div class="stat" id="stat">加载中…</div>
+    <table>
+      <thead><tr><th>ID</th><th>文件名</th><th>类型</th><th>字数</th><th>切块</th><th>上传时间</th><th></th></tr></thead>
+      <tbody id="list"><tr><td colspan="7" class="hint">加载中…</td></tr></tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+  var drop = document.getElementById('drop');
+  var fileInput = document.getElementById('file');
+  var msg = document.getElementById('msg');
+  var bar = document.getElementById('bar');
+
+  document.getElementById('pick').onclick = function () { fileInput.click(); };
+  drop.onclick = function () { fileInput.click(); };
+  document.getElementById('refresh').onclick = load;
+
+  ['dragenter', 'dragover'].forEach(function (e) {
+    drop.addEventListener(e, function (ev) { ev.preventDefault(); drop.classList.add('over'); });
+  });
+  ['dragleave', 'drop'].forEach(function (e) {
+    drop.addEventListener(e, function (ev) { ev.preventDefault(); drop.classList.remove('over'); });
+  });
+  drop.addEventListener('drop', function (ev) {
+    if (ev.dataTransfer.files.length) upload(ev.dataTransfer.files[0]);
+  });
+  fileInput.onchange = function () {
+    if (fileInput.files.length) upload(fileInput.files[0]);
+    fileInput.value = '';
+  };
+
+  function upload(file) {
+    var fd = new FormData();
+    fd.append('file', file);
+    msg.className = 'msg';
+    msg.textContent = '上传中：' + file.name + '（' + (file.size / 1024 / 1024).toFixed(1) + ' MB），PDF 解析可能要十几秒…';
+    bar.style.display = 'block';
+    bar.firstElementChild.style.width = '40%';
+
+    var xhr = new XMLHttpRequest();
+    xhr.open('POST', '/ai/kb/upload');
+    xhr.upload.onprogress = function (e) {
+      if (e.lengthComputable) {
+        bar.firstElementChild.style.width = Math.round(e.loaded / e.total * 100) + '%';
+      }
+    };
+    xhr.onload = function () {
+      bar.style.display = 'none';
+      bar.firstElementChild.style.width = '0';
+      var res;
+      try { res = JSON.parse(xhr.responseText); } catch (e) { res = null; }
+      if (!res) { msg.className = 'msg err'; msg.textContent = '返回异常：' + xhr.responseText.substring(0, 200); return; }
+      if (res.code !== 200) { msg.className = 'msg err'; msg.textContent = '失败：' + res.msg; return; }
+      var d = res.data || {};
+      msg.className = 'msg ok';
+      msg.textContent = '✓ 已导入《' + d.name + '》：' + d.charCount + ' 字' +
+        (d.indexed ? '，索引 ' + d.chunkCount + ' 个切块，耗时 ' + d.costMs + 'ms' : '（当前非文档域，未建索引）');
+      load();
+    };
+    xhr.onerror = function () {
+      bar.style.display = 'none';
+      msg.className = 'msg err';
+      msg.textContent = '上传失败，请检查服务是否在 8063 端口';
+    };
+    xhr.send(fd);
+  }
+
+  function load() {
+    fetch('/ai/kb/stats').then(function (r) { return r.json(); }).then(function (res) {
+      var d = res.data || {};
+      document.getElementById('stat').textContent =
+        '共 ' + (d.docCount || 0) + ' 篇文档，合计 ' + (d.charCount || 0) + ' 字　｜　当前领域：' + (d.domain || '-');
+    });
+    fetch('/ai/kb/list').then(function (r) { return r.json(); }).then(function (res) {
+      var rows = res.data || [];
+      var tbody = document.getElementById('list');
+      if (!rows.length) {
+        tbody.innerHTML = '<tr><td colspan="7" class="hint">还没有文档，先上传一个试试</td></tr>';
+        return;
+      }
+      tbody.innerHTML = rows.map(function (d) {
+        return '<tr><td>' + d.id + '</td><td>' + esc(d.name) + '</td><td><span class="pill">' + (d.fileType || '') +
+          '</span></td><td>' + (d.charCount || 0) + '</td><td>' + (d.chunkCount || 0) +
+          '</td><td>' + (d.createdAt || '').toString().replace('T', ' ').substring(0, 19) +
+          '</td><td><span class="del" data-id="' + d.id + '">删除</span></td></tr>';
+      }).join('');
+      Array.prototype.forEach.call(tbody.querySelectorAll('.del'), function (el) {
+        el.onclick = function () {
+          if (!confirm('删除后需要重建索引，确定？')) return;
+          fetch('/ai/kb/delete/' + el.dataset.id, {method: 'DELETE'})
+            .then(function (r) { return r.json(); })
+            .then(function () { load(); });
+        };
+      });
+    });
+  }
+
+  function esc(s) {
+    return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  }
+
+  load();
+</script>
+</body>
+</html>

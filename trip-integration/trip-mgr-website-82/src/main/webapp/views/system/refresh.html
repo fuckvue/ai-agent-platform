@@ -1,0 +1,71 @@
+<!DOCTYPE html>
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+    <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
+    <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
+    <link href="/css/style.css" rel="stylesheet"/>
+    <link href="/assets/css/ace.min.css" rel="stylesheet"/>
+    <link href="/assets/css/font-awesome.min.css" rel="stylesheet"/>
+    <script src="/assets/js/jquery.min.js"></script>
+    <script src="/assets/js/bootstrap.min.js"></script>
+    <script src="/js/H-ui.js" type="text/javascript"></script>
+    <script src="/js/H-ui.admin.js" type="text/javascript"></script>
+    <script src="/assets/layer/layer.js" type="text/javascript"></script>
+    <title>配置刷新</title>
+    <style>
+        [v-cloak] { display: none; }
+        .rf-card { background: #fff; border: 1px solid #e5e5e5; border-radius: 6px; padding: 18px 20px; margin-bottom: 16px; }
+        .rf-title { font-size: 15px; font-weight: 600; color: #333; margin-bottom: 14px; padding-left: 8px; border-left: 3px solid #ff9d00; }
+        .rf-item { display: flex; align-items: center; padding: 10px 0; border-bottom: 1px dashed #f0f0f0; font-size: 13px; }
+        .rf-item:last-child { border-bottom: none; }
+        .rf-name { width: 110px; color: #333; }
+        .rf-desc { width: 300px; color: #999; }
+        .rf-status { width: 80px; font-weight: 600; }
+        .rf-ok { color: #2e9e5b; }
+        .rf-bad { color: #d9534f; }
+        .rf-ms { width: 80px; color: #999; text-align: right; }
+        .rf-btn { display: inline-block; padding: 7px 18px; border-radius: 4px; border: none; cursor: pointer; font-size: 13px; }
+        .rf-btn-primary { background: #ff9d00; color: #fff; }
+        .rf-btn-plain { background: #f5f5f5; color: #555; border: 1px solid #ddd; margin-left: 10px; }
+        .rf-summary { font-size: 13px; color: #666; margin-bottom: 12px; }
+    </style>
+    <script src="/js/vue/vue.min.js"></script>
+    <script src="/js/vue/common.js"></script>
+</head>
+
+<body>
+<div class="page-content clearfix" id="app" v-cloak>
+    <div class="rf-card">
+        <div class="rf-title">系统状态检查</div>
+        <div class="rf-summary">
+            共 {{items.length}} 项检查，
+            <span class="rf-ok">{{okCount}} 项正常</span>，
+            <span class="rf-bad">{{items.length - okCount}} 项异常</span>
+            <span style="color:#999;margin-left:14px">上次检查：{{checkedAt || '未检查'}}</span>
+        </div>
+        <div class="rf-item" v-for="it in items" :key="it.name">
+            <div class="rf-name">{{it.name}}</div>
+            <div class="rf-desc">{{it.desc}}</div>
+            <div class="rf-status" :class="it.ok ? 'rf-ok' : 'rf-bad'">
+                {{it.running ? '检查中' : (it.ok ? '正常' : '异常')}}
+            </div>
+            <div class="rf-ms">{{it.ms >= 0 ? it.ms + ' ms' : '-'}}</div>
+        </div>
+        <div style="margin-top:16px">
+            <button class="rf-btn rf-btn-primary" @click="checkAll">重新检查</button>
+            <button class="rf-btn rf-btn-plain" @click="reloadPage">刷新页面</button>
+        </div>
+    </div>
+
+    <div class="rf-card">
+        <div class="rf-title">说明</div>
+        <div style="font-size:13px;color:#666;line-height:1.9">
+            这里做的是**服务连通性自检**：逐个调用各微服务的轻量接口，记录是否可用与耗时。<br/>
+            改动配置（Nacos 里的 <code>*-dev.yaml</code>）后，用这一页快速确认各服务仍正常，再刷新页面让前端拿到新数据。<br/>
+            不做「在线改配置」——配置以 Nacos 为准，避免页面和配置文件两份真相。
+        </div>
+    </div>
+</div>
+</body>
+<script src="/js/vue/system/refresh.js"></script>
+</html>
