@@ -1,0 +1,45 @@
+<settings xmlns="http://maven.apache.org/SETTINGS/1.0.0">
+  <mirrors>
+    <!-- 阿里云做主力，但放过 huaweicloud，让它可以作为真实后备源 -->
+    <mirror>
+      <id>aliyun</id>
+      <mirrorOf>*,!huaweicloud</mirrorOf>
+      <name>Aliyun Public</name>
+      <url>https://maven.aliyun.com/repository/public</url>
+    </mirror>
+  </mirrors>
+
+  <profiles>
+    <profile>
+      <id>cn-fallback</id>
+      <repositories>
+        <!-- 阿里云握手失败时的第二选择 -->
+        <repository>
+          <id>huaweicloud</id>
+          <url>https://repo.huaweicloud.com/repository/maven/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+        <!-- 最后兜底：官方中央仓库 -->
+        <repository>
+          <id>central-direct</id>
+          <url>https://repo1.maven.org/maven2</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </repository>
+      </repositories>
+      <pluginRepositories>
+        <pluginRepository>
+          <id>huaweicloud</id>
+          <url>https://repo.huaweicloud.com/repository/maven/</url>
+          <releases><enabled>true</enabled></releases>
+          <snapshots><enabled>false</enabled></snapshots>
+        </pluginRepository>
+      </pluginRepositories>
+    </profile>
+  </profiles>
+
+  <activeProfiles>
+    <activeProfile>cn-fallback</activeProfile>
+  </activeProfiles>
+</settings>

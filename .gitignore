@@ -1,0 +1,11 @@
+target/
+logs/
+data/
+*.log
+*.class
+.idea/
+*.iml
+.vscode/
+.DS_Store
+# 本地密钥覆盖文件
+docker-compose.local.yml

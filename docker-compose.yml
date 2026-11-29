@@ -1,0 +1,29 @@
+services:
+  ai-agent-platform:
+    build: .
+    image: ai-agent-platform:1.0.0
+    container_name: ai-agent-platform
+    ports:
+      - "8080:8080"
+    environment:
+      # 不配也能跑：自动降级到规则引擎
+      - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - LLM_MODEL=${LLM_MODEL:-deepseek-chat}
+      # 会话/审批持久化用的 Redis：走 trip 的容器名，不用 127.0.0.1
+      - SPRING_REDIS_HOST=redis
+      # 容器内不能用 127.0.0.1 调网关，走容器名
+      - TRIP_API_BASE=http://trip-gateway:9999
+      # 启用 trip profile，才会读 application-trip.yml 里的 trip.base-url
+      - SPRING_PROFILES_ACTIVE=trip
+      # 公网演示：访问码 + 每 IP 每日 200 次 + 强制只读；领域固定 ota，避免登录依赖
+      - SPRING_APPLICATION_JSON={"trip":{"ai":{"domain":"ota","demo":{"enabled":true,"accessCode":"demo3405","dailyLimitPerIp":200}}}}
+      - SPRING_REDIS_PORT=6379
+    networks:
+      - trip-cloud
+    restart: unless-stopped
+
+networks:
+  # 复用 trip_cloud_52 的 compose 网络，才能按容器名访问 redis / mysql
+  trip-cloud:
+    external: true
+    name: trip-cloud_default

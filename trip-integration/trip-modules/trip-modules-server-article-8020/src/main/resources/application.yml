@@ -1,0 +1,6 @@
+
+# 演示环境：七牛不可用时把图片存本地，由 /uploads/** 提供
+qiniu:
+  local-mode: ${QINIU_LOCAL_MODE:true}
+  fallback-local: ${QINI_FALLBACK_LOCAL:true}
+  local-dir: ${QINIU_LOCAL_DIR:uploads}

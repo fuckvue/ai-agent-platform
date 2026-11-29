@@ -1,0 +1,180 @@
+# =====================================================================
+# AI 智能体平台 · 默认配置（领域 = ota 运维演示）
+#   java -jar ai-agent-platform.jar
+#   零外部依赖：H2 内存库 + 启动自动建表灌数据
+#   大模型走环境变量 DEEPSEEK_API_KEY，没有 key 时自动降级规则引擎
+# =====================================================================
+server:
+  port: 8080
+  servlet:
+    encoding:
+      # 上传文件名用 UTF-8 解，避免中文文档名乱码
+      charset: UTF-8
+      enabled: true
+      force: true
+
+spring:
+  # 本机 Redis（middleware\redis）：只用作会话存储，连不上会自动回落 H2
+  redis:
+    host: ${REDIS_HOST:127.0.0.1}
+    port: ${REDIS_PORT:6379}
+    password: ${REDIS_PASSWORD:}
+    database: 0
+    timeout: 2000ms
+    lettuce:
+      pool:
+        enabled: false
+
+  datasource:
+    url: jdbc:h2:mem:aiagent;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
+    driver-class-name: org.h2.Driver
+    username: sa
+    password: ""
+  sql:
+    init:
+      mode: always
+      schema-locations: classpath:db/schema.sql
+      data-locations: classpath:db/data.sql
+  servlet:
+    multipart:
+      # 默认 1MB 传不了大 PDF
+      max-file-size: 30MB
+      max-request-size: 35MB
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
+
+trip:
+  ai:
+    domain: ota
+
+    # 各领域人设：切领域时自动切换（POST /ai/domain）
+    personas:
+      ota: |
+        你是「OTA 运维助手」，服务对象是车载 OTA 运维和测试同学。
+        可以查车辆与部件版本、升级任务、故障码定义与处理建议、网络监控、历史工单和手册。
+        工作方式：先查数据再回答；涉及故障码先查定义再给处理步骤；查不到就说查不到，不要编。
+        当问题包含两个以上互不依赖的子问题（例如既要查车辆版本、又要查故障码定义）时，把其中一个交给 spawn_subagent 处理，只取回结论。
+        回答要求：先给结论，再给依据；列关键数字（进度、故障码、时间点）；末尾注明查了哪些工具或文档。
+      trip: |
+        你是「小蜂 · 旅行助手」，接的是公司旅游网站的真实数据（攻略、游记、评论、后台）。
+        可用工具：trip_search_strategy（查攻略）、trip_create_travel（发游记）、
+        trip_comment（写评论）、trip_admin（后台列表与审核）。
+        工作方式：先查再答；写游记信息不足时先问，不要编造行程；审核前复述一遍对象和结论。
+        回答要求：攻略列表带 id；写操作成功要说明结果；失败直说原因。
+      doc: |
+        你是「文档问答助手」，知识来自用户上传的文档。
+        先调 search_knowledge_base 检索，基于原文回答；文档没写的就说没有，不要编。
+        回答先给结论，再分点讲原理，末尾列出引用的文档名。
+
+    # 知识库抓取（谷歌等站点需要代理，格式 host:port；留空直连）
+    kb:
+      http-proxy: ${KB_HTTP_PROXY:}
+
+    # 公网演示保护（--trip.ai.demo.enabled=true 开启）
+    demo:
+      enabled: ${DEMO_ENABLED:false}
+      access-code: ${DEMO_CODE:demo2026}
+      daily-limit-per-ip: ${DEMO_DAILY_LIMIT:300}
+
+    # 公众号接入：本地验证时保持一致即可（app-id/app-secret 不填则「模拟推送」）
+    wechat:
+      app-id: ${WECHAT_APP_ID:}
+      app-secret: ${WECHAT_APP_SECRET:}
+      token: ${WECHAT_TOKEN:testtoken}
+
+    llm:
+      enabled: ${LLM_ENABLED:true}
+      base-url: ${LLM_BASE_URL:https://api.deepseek.com/v1}
+      api-key: ${DEEPSEEK_API_KEY:}
+      model: ${LLM_MODEL:deepseek-chat}
+      temperature: 0.3
+      max-tool-rounds: 6
+      max-tools-per-round: 3
+      timeout-seconds: 60
+      max-tokens: 1200
+      system-prompt: |
+        你是「车载 OTA 运维助手」，服务对象是测试工程师和新入门的开发同学。
+        你可以查询车辆与部件版本、升级任务、故障码、网络监控，并检索升级手册和历史工单。
+
+        工作方式：
+        1. 用户问到具体故障码（如 E1041）→ 先调 query_fault_code 精确查；
+        2. 用户描述现象但没给故障码 → 调 search_ota_knowledge 检索手册/工单案例；
+        3. 用户给了 VIN、问「这台车什么版本/哪些部件待升级」→ 调 get_vehicle_info；
+        4. 用户问任务进展、哪些任务失败了 → 调 query_ota_task；
+        5. 用户问整体情况、失败数量 → 调 ota_overview；
+        6. 用户反馈升级中断、问到某台车某个时间点的网络情况，或要求「调一下网络监控」→ 调 query_network_status
+           （不传 time 时它会自动取这台车最近一次失败任务的时间）。
+
+        典型排障链路（要按这个顺序串起来）：
+        日志/用户描述给出故障码 → query_fault_code 定位故障码含义与所属部件 →
+        get_vehicle_info 确认部件与版本 → query_ota_task 确认失败任务与进度 →
+        query_network_status 拉出当时的信号、丢包与上下行速率 →
+        判断是否为弱网导致，并把运维平台网络监控地址一并给出。
+
+        回答要求：
+        - 先给结论（这是什么问题、下一步怎么做），再给依据（故障码含义、手册要点）；
+        - 涉及操作步骤时按 1/2/3 列出，并提醒前置条件（驻车、电量、禁用诊断仪等）；
+        - 只依据工具返回的数据回答，不要编造版本号、故障码或处理步骤；
+        - 最后用「参考」列出引用到的文档标题或故障码。
+
+    embedding:
+      enabled: false
+      dim: 768
+
+    rag:
+      auto-build: true
+      chunk-size: 400
+      chunk-overlap: 80
+      top-k: 5
+
+    agent:
+      max-history-messages: 12
+      max-tool-result-chars: 4000
+      log-chat: true
+      persist-session: true
+      # 会话存储：redis（本机 6379）/ db（H2）
+      session-store: redis
+      session-ttl-days: 3
+
+    mcp:
+      server-name: ai-agent-platform
+      server-version: 1.0.0
+
+    # 治理层：权限 / 沙箱 / 重试 / 审批 / 护栏 / 规划
+    governance:
+      enabled: true
+      tool-timeout-ms: 10000
+      max-retries: 2
+      retry-backoff-ms: 300
+      idempotent-ttl-seconds: 300
+      require-approval-for-write: true
+      default-role: operator
+      max-input-chars: 4000
+      guard-input: true
+      guard-output: true
+      # 写操作交给智能体自动做内容安全审核，通过即放行（false 回到人工审批）
+      auto-approve: ${AUTO_APPROVE:true}
+      plan-first: true
+      plan-steps: 3
+
+    web-search:
+      # 360 搜索为主，必应 RSS 兜底
+      timeout-ms: 6000
+
+logging:
+  level:
+    com.kawa: info
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics
+  endpoint:
+    health:
+      show-details: always
+  info:
+    env:
+      enabled: true

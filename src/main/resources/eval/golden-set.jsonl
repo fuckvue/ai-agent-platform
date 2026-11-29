@@ -1,0 +1,12 @@
+{"q":"E1041 是什么故障？","keyword":"差分包校验失败","tool":"query_fault_code"}
+{"q":"E2057 是什么原因？","keyword":"MCU","tool":"query_fault_code"}
+{"q":"LDC613P23R1000002 这台车现在什么情况？","keyword":"升级失败","tool":"get_vehicle_info"}
+{"q":"T20261121002 这个任务进度怎么样？","keyword":"T20261121002","tool":"query_ota_task"}
+{"q":"现在整体有多少失败任务？","keyword":"失败","tool":"ota_overview"}
+{"q":"LDC613P23R1000002 升级失败那会网络怎么样？","keyword":"网络","tool":"query_network_status"}
+{"q":"TBOX 差分升级的流程是什么？","keyword":"校验","tool":"search_ota_knowledge"}
+{"q":"OTA 版本回滚是怎么触发的？","keyword":"回滚","tool":"search_ota_knowledge"}
+{"q":"升级前要满足哪些条件？","keyword":"驻车","tool":"search_ota_knowledge"}
+{"q":"E1042 是什么意思？","keyword":"下载","tool":"query_fault_code"}
+{"q":"LDC613P23R1000002 哪些部件待升级？","keyword":"TBOX","tool":"get_vehicle_info"}
+{"q":"E3001 怎么处理？","keyword":"回滚","tool":"query_fault_code"}

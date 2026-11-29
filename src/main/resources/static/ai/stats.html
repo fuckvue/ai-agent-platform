@@ -1,0 +1,102 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>工具调用观测</title>
+    <style>
+        body { font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f7fbf9; color: #24332c;
+            margin: 0; padding: 24px; }
+        h1 { font-size: 18px; margin: 0 0 4px; }
+        .sub { color: #7b8c84; font-size: 12px; margin-bottom: 18px; }
+        .cards { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 18px; }
+        .card { background: #fff; border: 1px solid #e3ece7; border-radius: 12px; padding: 14px 18px; min-width: 140px; }
+        .card .k { font-size: 12px; color: #7b8c84; }
+        .card .v { font-size: 22px; font-weight: 700; color: #157347; margin-top: 4px; }
+        table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e3ece7;
+            border-radius: 12px; overflow: hidden; }
+        th, td { padding: 9px 12px; font-size: 13px; text-align: left; border-bottom: 1px solid #eef4f1; }
+        th { background: #f2f9f5; color: #4b5a53; font-weight: 600; font-size: 12px; }
+        tr:last-child td { border-bottom: none; }
+        .bad { color: #b42318; font-weight: 600; }
+        .ok { color: #157347; }
+        .bar { height: 6px; background: #e8f2ec; border-radius: 4px; overflow: hidden; width: 90px; display: inline-block; }
+        .bar i { display: block; height: 100%; background: #16a34a; }
+        .err { margin-top: 18px; }
+        .err table td { font-size: 12px; }
+        .empty { color: #9fb3aa; font-size: 13px; padding: 12px; }
+    </style>
+</head>
+<body>
+<h1>工具调用观测</h1>
+<div class="sub">最近 <span id="win">24</span> 小时 · 数据来自 ai_tool_stat</div>
+
+<div class="cards">
+    <div class="card"><div class="k">总调用</div><div class="v" id="total">-</div></div>
+    <div class="card"><div class="k">成功率</div><div class="v" id="rate">-</div></div>
+    <div class="card"><div class="k">平均耗时</div><div class="v" id="avg">-</div></div>
+    <div class="card"><div class="k">失败次数</div><div class="v" id="fail">-</div></div>
+</div>
+
+<table>
+    <thead>
+    <tr><th>工具</th><th>调用</th><th>失败</th><th>成功率</th><th>平均耗时</th><th>最大耗时</th></tr>
+    </thead>
+    <tbody id="rows">
+    <tr><td colspan="6" class="empty">加载中…</td></tr>
+    </tbody>
+</table>
+
+<div class="err">
+    <h1 style="font-size:15px;margin:22px 0 8px">最近失败</h1>
+    <table>
+        <thead><tr><th>工具</th><th>错误</th><th>时间</th></tr></thead>
+        <tbody id="fails"><tr><td colspan="3" class="empty">暂无失败记录</td></tr></tbody>
+    </table>
+</div>
+
+<script>
+    function esc(s) {
+        return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+
+    fetch('/ai/tool-stats?hours=24').then(r => r.json()).then(res => {
+        const d = res.data || {};
+        document.getElementById('win').textContent = d.windowHours || 24;
+        document.getElementById('total').textContent = d.total || 0;
+        document.getElementById('rate').textContent = (d.successRate || 0) + '%';
+        document.getElementById('avg').textContent = (d.avgCostMs || 0) + 'ms';
+        document.getElementById('fail').textContent = (d.total || 0) - (d.ok || 0);
+
+        const rows = document.getElementById('rows');
+        const list = d.byTool || [];
+        if (!list.length) {
+            rows.innerHTML = '<tr><td colspan="6" class="empty">窗口内还没有调用记录</td></tr>';
+            return;
+        }
+        rows.innerHTML = list.map(t => `<tr>
+            <td><b>${esc(t.tool)}</b></td>
+            <td>${t.calls}</td>
+            <td class="${t.failed ? 'bad' : ''}">${t.failed}</td>
+            <td>
+                <span class="bar"><i style="width:${t.successRate}%"></i></span>
+                <span class="${t.successRate >= 99 ? 'ok' : 'bad'}">${t.successRate}%</span>
+            </td>
+            <td>${t.avgCostMs}ms</td>
+            <td>${t.maxCostMs}ms</td>
+        </tr>`).join('');
+
+        const fails = document.getElementById('fails');
+        const f = d.recentFailures || [];
+        if (f.length) {
+            fails.innerHTML = f.map(x => `<tr>
+                <td><b>${esc(x.tool)}</b></td>
+                <td class="bad">${esc(x.error)}</td>
+                <td>${esc(x.createdAt)}</td>
+            </tr>`).join('');
+        }
+    }).catch(() => {
+        document.getElementById('rows').innerHTML = '<tr><td colspan="6" class="empty">加载失败</td></tr>';
+    });
+</script>
+</body>
+</html>
