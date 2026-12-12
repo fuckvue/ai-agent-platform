@@ -1,6 +1,7 @@
 package com.kawa.ai.config;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.core.io.ClassPathResource;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.ViewControllerRegistry;
@@ -33,7 +34,10 @@ public class WebConfig implements WebMvcConfigurer {
 
     @Override
     public void addViewControllers(ViewControllerRegistry registry) {
-        registry.addViewController("/").setViewName("forward:/ai/index.html");
+        String homePage = new ClassPathResource("static/ui/index.html").exists()
+                ? "forward:/ui/index.html"
+                : "forward:/ai/index.html";
+        registry.addViewController("/").setViewName(homePage);
         registry.addViewController("/ai").setViewName("forward:/ai/index.html");
         registry.addViewController("/ai/").setViewName("forward:/ai/index.html");
     }

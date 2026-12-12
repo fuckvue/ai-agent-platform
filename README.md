@@ -1,8 +1,8 @@
 # AI 智能体平台（Agent + MCP + RAG + 知识库 + 联网搜索）
 
 [![build](https://github.com/fuckvue/ai-agent-platform/actions/workflows/build.yml/badge.svg)](https://github.com/fuckvue/ai-agent-platform/actions/workflows/build.yml)
-[![Java](https://img.shields.io/badge/Java-8-blue)](https://github.com/fuckvue/ai-agent-platform)
-[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-2.7.18-brightgreen)](https://github.com/fuckvue/ai-agent-platform)
+[![Java](https://img.shields.io/badge/Java-17-blue)](https://github.com/fuckvue/ai-agent-platform)
+[![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3-brightgreen)](https://github.com/fuckvue/ai-agent-platform)
 [![License](https://img.shields.io/badge/License-MIT-yellow)](LICENSE)
 
 一个**零外部依赖**的 AI 应用工程化示例：`java -jar` 就能跑，不需要 MySQL、Redis、Nacos，也不需要向量数据库。
@@ -15,7 +15,7 @@
 
 ---
 
-> 只想跑起来看看？→ [**快速开始**](docs/快速开始.md)（装 JDK 8，一条命令，五分钟出效果）
+> 只想跑起来看看？→ [**快速开始**](docs/快速开始.md)（装 JDK 17，构建后启动）
 
 ## 两项 P0 改进与升级
 
@@ -62,6 +62,26 @@
 | 16 | 多租户 | `X-Tenant-Id`，会话/反馈/日志全部按租户隔离 | ✅ |
 
 > **未做**：K8s 部署。当前规模 `docker compose` 足够；上 K8s 是为了多副本与灰度发布，这个量级用不上。
+## Java + Python 架构升级
+
+- Java 主服务运行在 JDK 17 与 Spring Boot 3，负责模型接入、工具治理、权限、MCP 与 SSE 聊天接口。
+- Vue 3 + Vite 前端位于 `frontend/`，Docker 镜像将构建产物放到 `/ui/`，首页访问 `/`。
+- Python LangGraph 服务位于 `agent-adapters/python-graph/`，提供规划、并行子问题执行、汇总与 SQLite checkpoint。
+- Java 使用 `POST /ai/orchestration` 调用 Python `POST /orchestrate`。常规聊天仍由现有 `/ai/chat` 与 `/ai/chat/stream` 提供。
+
+本地开发前端可在 `frontend/` 执行 `npm ci` 和 `npm run dev`。将前端打入可独立运行的 Java JAR 时，在 `frontend/` 执行 `npm ci`、`npm run build`，再从项目根目录执行 `mvn package`。LangGraph 服务使用 `pip install -r agent-adapters/python-graph/requirements.txt`，再执行 `uvicorn api:app --app-dir agent-adapters/python-graph --host 0.0.0.0 --port 8090`。完整多服务部署使用 `docker compose up --build`，需先准备 compose 文件引用的 `trip-cloud_default` 网络。
+### Docker 镜像构建与容器验证
+
+在项目根目录分别构建 Java 主服务和 Python LangGraph 服务镜像：
+
+```bash
+docker build -t ai-agent-platform:1.0.0 .
+docker build -t ai-agent-platform-langgraph:latest ./agent-adapters/python-graph
+docker compose config --quiet
+```
+
+2026-12-13 在 Docker Desktop Linux 引擎完成验证。两个镜像构建成功，Java 容器的 `/actuator/health` 为 `UP`，`/` 和 `/ui/` 均返回 HTTP 200；Python 容器的 `/health` 返回 `UP`。构建上下文会排除本机 `frontend/node_modules` 与 `frontend/dist`，避免将 Windows 原生依赖覆盖进 Linux 镜像。
+
 ## 架构
 
 ```mermaid
@@ -174,7 +194,7 @@ curl -X POST http://127.0.0.1:8080/ai/feedback -H "Content-Type: application/jso
 
 | 模式 | 触发条件 | 特点 |
 | --- | --- | --- |
-| **Redis**（默认） | `spring.redis` 可连通 | 重启不丢、多实例共享、key 自动过期 |
+| **Redis**（默认） | `spring.data.redis` 可连通 | 重启不丢、多实例共享、key 自动过期 |
 | **H2 / MySQL** | Redis 连不上 | 单机兜底，重启不丢 |
 
 ```yaml

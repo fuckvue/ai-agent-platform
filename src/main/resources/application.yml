@@ -14,16 +14,30 @@ server:
       force: true
 
 spring:
+  ai:
+    model:
+      chat: openai
+      embedding: none
+      audio:
+        speech: none
+        transcription: none
+    openai:
+      api-key: ${DEEPSEEK_API_KEY:local-disabled}
+      base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+      chat:
+        options:
+          model: ${LLM_MODEL:deepseek-chat}
   # 本机 Redis（middleware\redis）：只用作会话存储，连不上会自动回落 H2
-  redis:
-    host: ${REDIS_HOST:127.0.0.1}
-    port: ${REDIS_PORT:6379}
-    password: ${REDIS_PASSWORD:}
-    database: 0
-    timeout: 2000ms
-    lettuce:
-      pool:
-        enabled: false
+  data:
+    redis:
+      host: ${REDIS_HOST:127.0.0.1}
+      port: ${REDIS_PORT:6379}
+      password: ${REDIS_PASSWORD:}
+      database: 0
+      timeout: 2000ms
+      lettuce:
+        pool:
+          enabled: false
 
   datasource:
     url: jdbc:h2:mem:aiagent;MODE=MySQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE
@@ -47,6 +61,8 @@ spring:
 
 trip:
   ai:
+    langgraph:
+      base-url: ${LANGGRAPH_BASE_URL:http://127.0.0.1:8090}
     domain: ota
 
     # 各领域人设：启动时按实例领域选择
