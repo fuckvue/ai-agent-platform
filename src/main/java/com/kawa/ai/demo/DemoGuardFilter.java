@@ -74,8 +74,8 @@ public class DemoGuardFilter extends OncePerRequestFilter {
 
         String ip = clientIp(req);
 
-        // 本机（127.0.0.1 / ::1）完全放行：不要访问码、不计次数，本地调试不该被限流挡住
-        if (isLoopback(ip)) {
+        // 本机回环地址或 localhost Host 完全放行，兼容 Docker 端口转发导致的来源地址转换
+        if (isLoopback(ip) || isLoopback(req.getServerName())) {
             chain.doFilter(req, resp);
             return;
         }
