@@ -35,7 +35,7 @@ public class AiConfig {
     }
 
     @Bean
-    public OpenAiChatModel openAiChatModel(AiProperties props, ObjectMapper mapper) {
+    public OpenAiChatModel openAiCompatibleChatModel(AiProperties props, ObjectMapper mapper) {
         AiProperties.Llm llm = props.getLlm();
         log.info("大模型配置: enabled={}, baseUrl={}, model={}, apiKey={}",
                 llm.isEnabled(), llm.getBaseUrl(), llm.getModel(), mask(llm.getApiKey()));

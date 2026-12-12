@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from typing import Annotated, List, TypedDict
 
 import httpx
@@ -82,10 +83,12 @@ def plan_node(state: State) -> dict:
 
 
 def worker_node(state: State) -> dict:
-    answers = []
-    for q in state["sub_questions"]:
-        # 这里走 LangChain 的工具接口；真正执行的是 Java Agent 平台
-        answers.append(ask_java_agent.invoke({"question": q}))
+    # 这里走 LangChain 的工具接口；各子问题并发调用 Java Agent 平台。
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        answers = list(executor.map(
+            ask_java_agent.invoke,
+            ({"question": question} for question in state["sub_questions"]),
+        ))
     return {"answers": answers}
 
 
@@ -97,7 +100,7 @@ def merge_node(state: State) -> dict:
     return {"final": resp.content}
 
 
-def build_graph():
+def build_graph(checkpointer=None):
     g = StateGraph(State)
     g.add_node("plan", plan_node)
     g.add_node("worker", worker_node)
@@ -106,7 +109,7 @@ def build_graph():
     g.add_edge("plan", "worker")
     g.add_edge("worker", "merge")
     g.add_edge("merge", END)
-    return g.compile()
+    return g.compile(checkpointer=checkpointer)
 
 
 def main() -> None:
