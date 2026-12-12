@@ -2,6 +2,7 @@ var vue = new Vue({
     el: "#app",
     data: {
         content: "",
+        previewImages: [],
         selected: 0,
         pending: 0
     },
@@ -25,7 +26,7 @@ var vue = new Vue({
                 pagination: true,//是否分页
                 sidePagination: 'server',//server:服务器端分页|client：前端分页
                 pageNumber: 1, //当前地基页
-                size: 10, //每页显示数据条数
+                pageSize: 10, //每页显示数据条数
                 pageList: [3, 5, 10, 15],
 
                 paginationFirstText: "首页",
@@ -35,8 +36,9 @@ var vue = new Vue({
 
                 responseHandler: function (data) {
                     var retData = {}
-                    retData.total = data.data.total;
-                    retData.rows = data.data.records;
+                    var page = data && data.data;
+                    retData.total = page ? page.total : 0;
+                    retData.rows = page && Array.isArray(page.records) ? page.records : [];
                     return retData;
                 },
                 queryParams: function (data) {
@@ -138,7 +140,25 @@ var vue = new Vue({
 
         showTravel: function (id) {
             ajaxGet("article", "/travels/content", {id: id}, function (data) {
-                vue.content = data.data.content.content;
+                var content = data.data && data.data.content;
+                var template = document.createElement('template');
+                template.innerHTML = content && content.content || '';
+                template.content.querySelectorAll('script, style, template').forEach(function (node) { node.remove(); });
+                template.content.querySelectorAll('p, div, li, h1, h2, h3, br').forEach(function (node) {
+                    node.after(document.createTextNode('\n'));
+                });
+                vue.previewImages = Array.from(template.content.querySelectorAll('img'), function (image) {
+                    try {
+                        var source = image.getAttribute('src');
+                        if (!source) return null;
+                        var url = new URL(source, location.href);
+                        return url.protocol === 'https:' || url.protocol === 'http:' ? {url: url.href, alt: image.alt} : null;
+                    } catch (error) {
+                        return null;
+                    }
+                }).filter(Boolean);
+                vue.content = template.content.textContent.trim();
+                if (!vue.content && !vue.previewImages.length) vue.content = '这篇游记暂无正文。';
                 layer.open({
                     type: 1,
                     title: "游记内容",

@@ -1,0 +1,19 @@
+spring:
+  application:
+    name: spring-ai-demo
+  main:
+    # 这个示例只跑一次对话，不需要 web 容器
+    web-application-type: none
+  ai:
+    openai:
+      # 走 OpenAI 兼容协议，所以可以直接指向 DeepSeek / 任意中转
+      base-url: ${LLM_BASE_URL:https://api.deepseek.com}
+      api-key: ${DEEPSEEK_API_KEY:}
+      chat:
+        options:
+          model: ${LLM_MODEL:deepseek-chat}
+          temperature: 0
+
+logging:
+  level:
+    org.springframework.ai: INFO

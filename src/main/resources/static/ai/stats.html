@@ -2,6 +2,7 @@
 <html lang="zh-CN">
 <head>
     <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>工具调用观测</title>
     <style>
         body { font-family: -apple-system, "Microsoft YaHei", sans-serif; background: #f7fbf9; color: #24332c;
@@ -12,6 +13,7 @@
         .card { background: #fff; border: 1px solid #e3ece7; border-radius: 12px; padding: 14px 18px; min-width: 140px; }
         .card .k { font-size: 12px; color: #7b8c84; }
         .card .v { font-size: 22px; font-weight: 700; color: #157347; margin-top: 4px; }
+        .table-wrap { overflow-x: auto; }
         table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid #e3ece7;
             border-radius: 12px; overflow: hidden; }
         th, td { padding: 9px 12px; font-size: 13px; text-align: left; border-bottom: 1px solid #eef4f1; }
@@ -28,6 +30,7 @@
 </head>
 <body>
 <h1>工具调用观测</h1>
+<select id="tenantSel" aria-label="租户" disabled><option>租户</option></select>
 <div class="sub">最近 <span id="win">24</span> 小时 · 数据来自 ai_tool_stat</div>
 
 <div class="cards">
@@ -37,30 +40,34 @@
     <div class="card"><div class="k">失败次数</div><div class="v" id="fail">-</div></div>
 </div>
 
-<table>
+<div class="table-wrap"><table>
     <thead>
     <tr><th>工具</th><th>调用</th><th>失败</th><th>成功率</th><th>平均耗时</th><th>最大耗时</th></tr>
     </thead>
     <tbody id="rows">
     <tr><td colspan="6" class="empty">加载中…</td></tr>
     </tbody>
-</table>
+</table></div>
 
 <div class="err">
     <h1 style="font-size:15px;margin:22px 0 8px">最近失败</h1>
-    <table>
+    <div class="table-wrap"><table>
         <thead><tr><th>工具</th><th>错误</th><th>时间</th></tr></thead>
         <tbody id="fails"><tr><td colspan="3" class="empty">暂无失败记录</td></tr></tbody>
-    </table>
+    </table></div>
 </div>
 
+<script src="/ai/tenant.js"></script>
 <script>
+    aiTenant.mount(document.getElementById('tenantSel'));
+
     function esc(s) {
         return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
     }
 
-    fetch('/ai/tool-stats?hours=24').then(r => r.json()).then(res => {
-        const d = res.data || {};
+    aiTenant.json('/ai/tool-stats?hours=24').then(res => {
+        if (!res.data || res.data.error) throw new Error('统计服务暂不可用');
+        const d = res.data;
         document.getElementById('win').textContent = d.windowHours || 24;
         document.getElementById('total').textContent = d.total || 0;
         document.getElementById('rate').textContent = (d.successRate || 0) + '%';
@@ -71,19 +78,22 @@
         const list = d.byTool || [];
         if (!list.length) {
             rows.innerHTML = '<tr><td colspan="6" class="empty">窗口内还没有调用记录</td></tr>';
-            return;
-        }
-        rows.innerHTML = list.map(t => `<tr>
+        } else {
+            rows.innerHTML = list.map(t => {
+                const rate = Math.max(0, Math.min(100, Number(t.successRate) || 0));
+                return `<tr>
             <td><b>${esc(t.tool)}</b></td>
-            <td>${t.calls}</td>
-            <td class="${t.failed ? 'bad' : ''}">${t.failed}</td>
+            <td>${Number(t.calls) || 0}</td>
+            <td class="${t.failed ? 'bad' : ''}">${Number(t.failed) || 0}</td>
             <td>
-                <span class="bar"><i style="width:${t.successRate}%"></i></span>
-                <span class="${t.successRate >= 99 ? 'ok' : 'bad'}">${t.successRate}%</span>
+                <span class="bar"><i style="width:${rate}%"></i></span>
+                <span class="${rate >= 99 ? 'ok' : 'bad'}">${rate}%</span>
             </td>
-            <td>${t.avgCostMs}ms</td>
-            <td>${t.maxCostMs}ms</td>
-        </tr>`).join('');
+            <td>${Number(t.avgCostMs) || 0}ms</td>
+            <td>${Number(t.maxCostMs) || 0}ms</td>
+        </tr>`;
+            }).join('');
+        }
 
         const fails = document.getElementById('fails');
         const f = d.recentFailures || [];
@@ -94,8 +104,15 @@
                 <td>${esc(x.createdAt)}</td>
             </tr>`).join('');
         }
-    }).catch(() => {
-        document.getElementById('rows').innerHTML = '<tr><td colspan="6" class="empty">加载失败</td></tr>';
+    }).catch(error => {
+        for (const [id, columns] of [['rows', 6], ['fails', 3]]) {
+            const body = document.getElementById(id);
+            body.replaceChildren();
+            const cell = body.insertRow().insertCell();
+            cell.colSpan = columns;
+            cell.className = 'empty';
+            cell.textContent = '加载失败：' + error.message;
+        }
     });
 </script>
 </body>

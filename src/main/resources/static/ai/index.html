@@ -25,6 +25,7 @@
         body {
             margin: 0;
             height: 100vh;
+            height: 100dvh;
             display: flex;
             background: radial-gradient(1100px 520px at 8% -10%, #e4f7ea 0%, var(--bg) 60%);
             color: var(--text);
@@ -35,6 +36,7 @@
         .sidebar {
             width: 286px;
             flex: 0 0 286px;
+            overflow-y: auto;
             border-right: 1px solid var(--border);
             background: rgba(255, 255, 255, .82);
             padding: 22px 18px;
@@ -128,6 +130,7 @@
     .sess-new:hover { border-color: var(--brand-2); background: #f0fdf4; }
     .sess-list { max-height: 190px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px; }
     .sess-item { padding: 7px 9px; border-radius: 8px; border: 1px solid transparent; cursor: pointer;
+        font-family: inherit; text-align: left; overflow-wrap: anywhere;
         font-size: 12px; color: #555; background: #fafcfb; line-height: 1.35; }
     .sess-item:hover { border-color: var(--border); background: #f3faf6; }
     .sess-item.active { border-color: var(--brand-2); background: #effaf3; color: var(--brand); font-weight: 600; }
@@ -154,8 +157,9 @@
             background: rgba(255, 255, 255, .75);
         }
         .topbar .title { font-size: 14px; font-weight: 600; color: #14301f; }
+        .topbar .links { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
         .topbar .links a {
-            color: var(--muted); font-size: 12px; text-decoration: none; margin-left: 16px;
+            color: var(--muted); font-size: 12px; text-decoration: none;
         }
         .topbar .links a:hover { color: var(--brand); }
 
@@ -165,6 +169,7 @@
         .chat-inner { max-width: 880px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
 
         .msg { display: flex; gap: 12px; }
+        .msg > :last-child { min-width: 0; }
         .msg .avatar {
             width: 32px; height: 32px; border-radius: 9px; flex: 0 0 32px;
             display: grid; place-items: center; font-size: 15px;
@@ -212,7 +217,7 @@
         }
 
         .cites { margin-top: 10px; display: flex; flex-wrap: wrap; gap: 8px; }
-        .cites a {
+        .cites a, .cites span {
             font-size: 12px; color: #15803d; text-decoration: none;
             border: 1px solid var(--border-strong); border-radius: 999px; padding: 3px 11px;
             background: #fff; transition: .15s;
@@ -274,13 +279,19 @@
         .typing i:nth-child(3) { animation-delay: .4s; }
         @keyframes blink { 0%, 80%, 100% { opacity: .25; } 40% { opacity: 1; } }
 
+        #sidebarToggle { display: none; }
         @media (max-width: 820px) {
-            .sidebar { display: none; }
+            #sidebarToggle { display: inline-block; margin-right: 8px; }
+            .sidebar { display: none; position: fixed; z-index: 2; inset: 0 auto 0 0; width: min(286px, 85vw); }
+            .sidebar.open { display: flex; }
+            .topbar { flex-direction: column; align-items: flex-start; gap: 8px; padding: 10px 12px; }
+            .chat, .composer { padding: 12px; }
+            .composer textarea { min-width: 0; }
         }
     </style>
 </head>
 <body>
-<div class="sidebar">
+<aside class="sidebar" id="sidebar" aria-label="会话与快捷操作">
     <div class="logo">
         <div class="dot">🐝</div>
         <div>
@@ -334,11 +345,11 @@
         回答基于平台真实的攻略/游记数据<br>
         检索：向量余弦 + BM25 混合
     </div>
-</div>
+</aside>
 
 <div class="main">
     <div class="topbar">
-        <div class="title"><span id="titleText">智能助手</span>
+        <div class="title"><button type="button" id="sidebarToggle" aria-controls="sidebar" aria-expanded="false">菜单</button><span id="titleText">智能助手</span>
             <select id="domainSel" disabled title="领域由服务启动配置决定" style="margin-left:10px;font-family:inherit;font-size:12px;padding:3px 8px;
                 border:1px solid var(--border);border-radius:8px;background:#fff;color:#3c4a44;outline:none">
                 <option value="ota">🚗 车载 OTA 运维</option>
@@ -378,7 +389,7 @@
             <span class="web-hint" id="webHint">知识库没有的内容会去网上找</span>
         </div>
         <div class="composer-inner">
-            <textarea id="input" placeholder="问我任何旅行问题，例如：广州长隆亲子游怎么安排？（Enter 发送，Shift+Enter 换行）"></textarea>
+            <textarea id="input" aria-label="消息" placeholder="问我任何旅行问题，例如：广州长隆亲子游怎么安排？（Enter 发送，Shift+Enter 换行）"></textarea>
             <button class="send" id="send">发送</button>
         </div>
     </div>
@@ -446,7 +457,7 @@
                 msg.textContent = '';
                 const code = input.value.trim();
                 if (!code) return;
-                const r = await fetch('/ai/demo/login?code=' + encodeURIComponent(code), { method: 'POST' });
+                const r = await fetch('/ai/demo/login', {method: 'POST', body: new URLSearchParams({code})});
                 if (r.status === 200) {
                     location.reload();
                 } else {
@@ -463,8 +474,22 @@
             init();
         }
     })();
-    // 页面在 8060 上运行，攻略详情在 80 端口的站点上
-    const SITE_BASE = 'http://127.0.0.1:80';
+    const sidebar = document.getElementById('sidebar');
+    const sidebarToggle = document.getElementById('sidebarToggle');
+    function setSidebar(open) {
+        sidebar.classList.toggle('open', open);
+        sidebarToggle.setAttribute('aria-expanded', String(open));
+    }
+    sidebarToggle.onclick = () => setSidebar(!sidebar.classList.contains('open'));
+    document.querySelector('.main').addEventListener('click', e => {
+        if (e.target !== sidebarToggle) setSidebar(false);
+    });
+    document.addEventListener('keydown', e => {
+        if (e.key === 'Escape' && sidebar.classList.contains('open')) {
+            setSidebar(false);
+            sidebarToggle.focus();
+        }
+    });
     aiTenant.mount(document.getElementById('tenantSel'));
     const sessionStorageKey = aiTenant.current() === 'default' ? 'ai_sid' : 'ai_sid:' + aiTenant.current();
     // 会话 ID 按租户保存，刷新后恢复。
@@ -477,17 +502,20 @@ if (!sessionId) {
     const sendBtn = document.getElementById('send');
     const messages = document.getElementById('messages');
     const chat = document.getElementById('chat');
+    const newSession = document.getElementById('newSess');
+    let historyVersion = 0;
+    let clearing = false;
 
     /* ---------------- 健康检查 ---------------- */
-    aiTenant.request('/ai/health').then(r => r.json()).then(res => {
+    aiTenant.json('/ai/health').then(res => {
         const d = res.data || {};
         const llm = d.llmConfigured
             ? `<span class="pill on">已接入大模型</span>`
             : `<span class="pill off">规则引擎兜底</span>`;
         document.getElementById('status').innerHTML =
-            `模型：${d.llmModel || '-'} ${llm}<br>` +
-            `向量：${d.embeddingModel || '-'}（${d.embeddingDim || 0} 维）<br>` +
-            `工具：${d.tools || 0} 个 ｜ 知识块：${(d.rag && d.rag.chunksInMemory) || 0}`;
+            `模型：${escapeHtml(d.llmModel || '-')} ${llm}<br>` +
+            `向量：${escapeHtml(d.embeddingModel || '-')}（${Number(d.embeddingDim) || 0} 维）<br>` +
+            `工具：${Number(d.tools) || 0} 个 ｜ 知识块：${Number(d.rag && d.rag.chunksInMemory) || 0}`;
         if (d.domain) { applyDomain(d.domain); }
 
 
@@ -506,9 +534,19 @@ if (!sessionId) {
 
     document.getElementById('clearBtn').addEventListener('click', async (e) => {
         e.preventDefault();
-        await aiTenant.request('/ai/session/clear?sessionId=' + encodeURIComponent(sessionId), {method: 'POST'});
-        messages.innerHTML = '';
-        addBot('会话已清空，可以重新开始问了。');
+        if (sendBtn.disabled || clearing) return;
+        clearing = true;
+        historyVersion++;
+        try {
+            await aiTenant.json('/ai/session/clear?sessionId=' + encodeURIComponent(sessionId), {method: 'POST'});
+            messages.replaceChildren();
+            addBot('会话已清空，可以重新开始问了。');
+            loadSessions();
+        } catch (error) {
+            addBot('清空失败：' + error.message);
+        } finally {
+            clearing = false;
+        }
     });
 
     /* ---------------- 快捷操作 ---------------- */
@@ -648,6 +686,7 @@ if (!sessionId) {
         const btn = document.getElementById('loginBtn');
         const msg = document.getElementById('loginMsg');
         const doLogin = async () => {
+            if (btn.disabled) return;
             msg.textContent = '';
             const u = document.getElementById('loginUser').value.trim();
             const p = document.getElementById('loginPass').value;
@@ -655,8 +694,7 @@ if (!sessionId) {
             btn.disabled = true;
             let r;
             try {
-                r = await fetch('/ai/auth/login?username=' + encodeURIComponent(u)
-                    + '&password=' + encodeURIComponent(p), { method: 'POST' });
+                r = await fetch('/ai/auth/login', {method: 'POST', body: new URLSearchParams({username: u, password: p})});
             } catch (e) {
                 btn.disabled = false;
                 msg.textContent = '服务器离线，请先去 Docker 启动服务（docker compose up -d）';
@@ -680,7 +718,7 @@ if (!sessionId) {
             msg.textContent = '账号或密码错误（账号来自旅游网站用户表）';
         };
         btn.onclick = doLogin;
-        document.getElementById('loginPass').onkeydown = e => { if (e.key === 'Enter') doLogin(); };
+        document.getElementById('loginPass').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) doLogin(); };
         document.getElementById('loginCancel').onclick = () => {
             document.getElementById('loginGate').style.display = 'none';
         };
@@ -766,7 +804,7 @@ if (!sessionId) {
                 const cls = st === '已发布' ? 's2' : st === '待审核' ? 's1' : st === '已拒绝' ? 's3' : 's0';
                 card.innerHTML = `<div class="h"><div class="ti">${escapeHtml(t.title || '')}</div>`
                     + `<span class="st ${cls}">${escapeHtml(st)}</span></div>`
-                    + `<div class="m">#${t.id} · ${escapeHtml(t.destName || '-')} · ${t.viewnum || 0} 浏览</div>`
+                    + `<div class="m">#${escapeHtml(t.id)} · ${escapeHtml(t.destName || '-')} · ${Number(t.viewnum) || 0} 浏览</div>`
                     + `<div class="acts">`
                     + `<button data-a="cmt">💬 评论</button>`
                     + `<button data-a="pass">✅ 过审</button>`
@@ -820,7 +858,7 @@ if (!sessionId) {
                 } catch (e) { /* 保持原文 */ }
                 const el = document.createElement('div');
                 el.className = 'appr-item';
-                el.innerHTML = `<div class="t">${TOOL_NAMES[a.tool] || a.tool}</div>`
+                el.innerHTML = `<div class="t">${escapeHtml(Object.hasOwn(TOOL_NAMES, a.tool) ? TOOL_NAMES[a.tool] : a.tool)}</div>`
                     + `<div class="d">${escapeHtml(detail)}</div>`
                     + (a.state === 'PENDING'
                         ? `<div class="btns"><button class="ok">通过</button><button class="no">拒绝</button></div>`
@@ -862,7 +900,7 @@ if (!sessionId) {
     async function loadSessions() {
         const box = document.getElementById('sessList');
         try {
-            const res = await aiTenant.request('/ai/sessions?limit=20').then(r => r.json());
+            const res = await aiTenant.json('/ai/sessions?limit=20');
             const list = (res && res.data) || [];
             box.innerHTML = '';
             if (!list.length) {
@@ -870,9 +908,10 @@ if (!sessionId) {
                 return;
             }
             list.forEach(s => {
-                const item = document.createElement('div');
+                const item = document.createElement('button');
+                item.type = 'button';
                 item.className = 'sess-item' + (s.sessionId === sessionId ? ' active' : '');
-                item.innerHTML = `${escapeHtml(s.sessionId)}<span class="t">${s.messages || 0} 条消息 · ${s.store || 'redis'}</span>`;
+                item.innerHTML = `${escapeHtml(s.sessionId)}<span class="t">${Number(s.messages) || 0} 条消息 · ${escapeHtml(s.store || 'redis')}</span>`;
                 item.onclick = () => switchSession(s.sessionId);
                 box.appendChild(item);
             });
@@ -883,7 +922,9 @@ if (!sessionId) {
 
     async function loadHistory() {
         try {
-            const res = await aiTenant.request('/ai/session/messages?sessionId=' + encodeURIComponent(sessionId)).then(r => r.json());
+            const version = ++historyVersion;
+            const res = await aiTenant.json('/ai/session/messages?sessionId=' + encodeURIComponent(sessionId));
+            if (version !== historyVersion) return;
             const list = (res && res.data) || [];
             if (!list.length) return;
             messages.innerHTML = '';
@@ -898,6 +939,8 @@ if (!sessionId) {
     }
 
     function switchSession(sid) {
+        if (sendBtn.disabled || clearing) return;
+        setSidebar(false);
         sessionId = sid;
         localStorage.setItem(sessionStorageKey, sid);
         messages.innerHTML = '';
@@ -905,7 +948,10 @@ if (!sessionId) {
         loadSessions();
     }
 
-    document.getElementById('newSess').onclick = () => {
+    newSession.onclick = () => {
+        if (sendBtn.disabled || clearing) return;
+        historyVersion++;
+        setSidebar(false);
         const sid = 'web-' + Math.random().toString(36).slice(2, 10);
         localStorage.setItem(sessionStorageKey, sid);
         sessionId = sid;
@@ -943,7 +989,7 @@ if (!sessionId) {
 
     sendBtn.addEventListener('click', send);
     input.addEventListener('keydown', (e) => {
-        if (e.key === 'Enter' && !e.shiftKey) {
+        if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && e.keyCode !== 229) {
             e.preventDefault();
             send();
         }
@@ -951,120 +997,94 @@ if (!sessionId) {
 
     async function send() {
         const text = input.value.trim();
-        if (!text) return;
+        if (!text || sendBtn.disabled || clearing) return;
+        historyVersion++;
+        setSidebar(false);
         input.value = '';
         addUser(text);
-        const bubble = addBot('<span class="typing"><i></i><i></i><i></i></span>', true);
+        const typing = '<span class="typing"><i></i><i></i><i></i></span>';
+        const bubble = addBot(typing, true);
         sendBtn.disabled = true;
+        newSession.disabled = true;
 
+        const body = JSON.stringify({sessionId, message: text, webSearch: webSearchOn});
         let answer = '';
-        let started = false;
-        let finished = false;
-
         try {
-            await streamChat(text, {
-                onMeta: () => {},
-                onDelta: (t) => {
-                    if (!started) { started = true; bubble.innerHTML = ''; }
-                    answer += t;
-                    bubble.innerHTML = mdToHtml(answer);
-                    chat.scrollTop = chat.scrollHeight;
-                },
-                onReset: () => {
-                    answer = '';
-                    started = false;
-                    bubble.innerHTML = '<span class="typing"><i></i><i></i><i></i></span>';
-                },
-                onDone: (data) => {
-                    finished = true;
-                    answer = data.answer || answer;
-                    renderAnswer(bubble, data);
-                    chat.scrollTop = chat.scrollHeight;
-                    loadSessions();
-                    loadApprovals();
-                    loadTravels();
-                },
-                onError: (msg) => {
-                    finished = true;
-                    bubble.innerHTML = '出错了：' + msg;
-                }
-            });
-        } catch (err) {
-            // 流式不可用（例如经过不支持 SSE 的代理）就退回一次性接口
-            if (!finished) {
-                try {
-                    const resp = await aiTenant.request('/ai/chat', {
-                        method: 'POST',
-                        headers: {'Content-Type': 'application/json'},
-                        body: JSON.stringify({sessionId, message: text, webSearch: webSearchOn})
-                    });
-                    const json = await resp.json();
-                    if (json.code === 200) {
-                        renderAnswer(bubble, json.data);
-                    } else {
-                        bubble.innerHTML = '出错了：' + (json.msg || '未知错误');
+            if (!window.ReadableStream || !window.TextDecoder) {
+                const response = await aiTenant.json('/ai/chat', {
+                    method: 'POST', headers: {'Content-Type': 'application/json'}, body
+                });
+                renderAnswer(bubble, response.data);
+            } else {
+                await streamChat(body, (event, payload) => {
+                    if (event === 'delta') {
+                        answer += payload.text || '';
+                        bubble.innerHTML = mdToHtml(answer);
+                        chat.scrollTop = chat.scrollHeight;
+                    } else if (event === 'reset') {
+                        answer = '';
+                        bubble.innerHTML = typing;
+                    } else if (event === 'done') {
+                        renderAnswer(bubble, {...payload, answer: payload.answer || answer});
+                    } else if (event === 'error') {
+                        throw new Error(payload.message || '回复失败');
                     }
-                } catch (e2) {
-                    bubble.innerHTML = '请求失败：' + e2.message;
-                }
+                });
             }
+        } catch (error) {
+            const notice = '请求未完成：' + error.message;
+            bubble.textContent = answer ? answer + '\n\n' + notice : notice;
         } finally {
             sendBtn.disabled = false;
+            newSession.disabled = false;
             chat.scrollTop = chat.scrollHeight;
+            loadSessions();
+            loadApprovals();
+            loadTravels();
         }
     }
 
-    /* 解析 POST 回来的 SSE 流（EventSource 不支持 POST，只能自己读流） */
-    async function streamChat(text, handlers) {
+    async function streamChat(body, dispatch) {
         const resp = await aiTenant.request('/ai/chat/stream', {
             method: 'POST',
             headers: {'Content-Type': 'application/json', 'Accept': 'text/event-stream'},
-            body: JSON.stringify({sessionId, message: text, webSearch: webSearchOn})
+            body
         });
-        if (!resp.ok || !resp.body) {
-            throw new Error('HTTP ' + resp.status);
+        if (!resp.ok) throw new Error('HTTP ' + resp.status);
+        if (!resp.body || !/^text\/event-stream\b/i.test(resp.headers.get('Content-Type') || '')) {
+            throw new Error('服务未返回流式回复');
         }
         const reader = resp.body.getReader();
-        const decoder = new TextDecoder('utf-8');
+        const decoder = new TextDecoder();
         let buffer = '';
-
-        while (true) {
-            const {value, done} = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, {stream: true});
-
-            let idx;
-            while ((idx = buffer.indexOf('\n\n')) >= 0) {
-                const frame = buffer.slice(0, idx);
-                buffer = buffer.slice(idx + 2);
-                dispatch(frame, handlers);
-            }
-        }
-        if (buffer.trim()) dispatch(buffer, handlers);
-    }
-
-    function dispatch(frame, handlers) {
-        let event = 'message';
-        const dataLines = [];
-        frame.split('\n').forEach(line => {
-            if (line.startsWith('event:')) {
-                event = line.slice(6).trim();
-            } else if (line.startsWith('data:')) {
-                dataLines.push(line.slice(5).trim());
-            }
-        });
-        if (!dataLines.length) return;
-        let payload;
         try {
-            payload = JSON.parse(dataLines.join('\n'));
-        } catch (e) {
-            return;
+            while (true) {
+                const {value, done} = await reader.read();
+                buffer += decoder.decode(value, {stream: !done});
+                // Keep a trailing CR until the next read to handle split CRLF pairs.
+                buffer = buffer.replace(/\r\n|\r(?!$)/g, '\n');
+                if (done) buffer = buffer.replace(/\r$/, '\n');
+                let separator;
+                while ((separator = buffer.indexOf('\n\n')) !== -1) {
+                    const frame = buffer.slice(0, separator);
+                    buffer = buffer.slice(separator + 2);
+                    let event = 'message';
+                    const data = [];
+                    for (const line of frame.split('\n')) {
+                        if (line.startsWith('event:')) event = line.slice(6).trim();
+                        if (line.startsWith('data:')) data.push(line.slice(5).replace(/^ /, ''));
+                    }
+                    if (data.length) {
+                        dispatch(event, JSON.parse(data.join('\n')));
+                        if (event === 'done') return;
+                    }
+                }
+                if (done) throw new Error('连接已中断，可查看会话记录确认结果');
+            }
+        } finally {
+            reader.cancel().catch(() => {});
+            reader.releaseLock();
         }
-        if (event === 'delta') handlers.onDelta(payload.text || '');
-        else if (event === 'reset') handlers.onReset();
-        else if (event === 'done') handlers.onDone(payload);
-        else if (event === 'error') handlers.onError(payload.message || '未知错误');
-        else if (event === 'meta') handlers.onMeta(payload);
     }
 
     /* ---------------- 渲染 ---------------- */
@@ -1093,6 +1113,7 @@ if (!sessionId) {
     }
 
     function renderAnswer(bubble, data) {
+        if (!data) throw new Error('服务未返回回答');
         bubble.innerHTML = mdToHtml(data.answer || '（没有内容）');
 
         const box = bubble.parentElement;
@@ -1100,12 +1121,12 @@ if (!sessionId) {
         if (data.toolCalls && data.toolCalls.length) {
             const details = document.createElement('details');
             details.className = 'trace';
-            const total = data.toolCalls.reduce((s, t) => s + (t.costMs || 0), 0);
+            const total = data.toolCalls.reduce((s, t) => s + (Number(t.costMs) || 0), 0);
             details.innerHTML = `<summary>Agent 调用了 ${data.toolCalls.length} 次工具（共 ${total} ms）</summary>`;
             data.toolCalls.forEach(t => {
                 const div = document.createElement('div');
                 div.className = 'tool';
-                div.innerHTML = `<div><span class="name">${t.name}</span> · ${t.costMs} ms ${t.error ? '· <span style="color:#dc2626">失败</span>' : ''}</div>`;
+                div.innerHTML = `<div><span class="name">${escapeHtml(t.name)}</span> · ${Number(t.costMs) || 0} ms ${t.error ? '· <span style="color:#dc2626">失败</span>' : ''}</div>`;
                 const pre = document.createElement('pre');
                 pre.textContent = '参数: ' + (t.arguments || '{}') + '\n结果: ' + (t.result || '');
                 div.appendChild(pre);
@@ -1121,11 +1142,15 @@ if (!sessionId) {
             const cites = document.createElement('div');
             cites.className = 'cites';
             list.forEach(c => {
-                const a = document.createElement('a');
-                a.href = SITE_BASE + (c.url || '#');
-                a.target = '_blank';
-                a.textContent = docLabel(c.docType) + (c.title || '');
-                cites.appendChild(a);
+                const url = citationUrl(c.url);
+                const item = document.createElement(url ? 'a' : 'span');
+                if (url) {
+                    item.href = url;
+                    item.target = '_blank';
+                    item.rel = 'noopener noreferrer';
+                }
+                item.textContent = docLabel(c.docType) + (c.title || '');
+                cites.appendChild(item);
             });
             box.appendChild(cites);
         }
@@ -1148,16 +1173,47 @@ if (!sessionId) {
         return '攻略 · ';
     }
     /* ---------------- 轻量 Markdown 渲染（先转义再格式化，避免 XSS） ---------------- */
-    function esc(s) {
-        return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    function httpUrl(value) {
+        try {
+            const url = new URL(value);
+            return (url.protocol === 'https:' || url.protocol === 'http:') && !url.username && !url.password
+                ? url.href : '';
+        } catch (error) {
+            return '';
+        }
     }
 
-    function inlineMd(s) {
-        return s.replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
-                .replace(/`([^`]+)`/g, '<code>$1</code>')
-                // 链接：[文字](https://...)，联网搜索的引用会用到
-                .replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
-                    '<a href="$2" target="_blank" rel="noreferrer noopener">$1</a>');
+    function citationUrl(value) {
+        if (typeof value !== 'string') return '';
+        if (value.startsWith('/ai/')) {
+            const url = new URL(value, location.origin);
+            return url.pathname.startsWith('/ai/') ? url.href : '';
+        }
+        if (value.startsWith('/views/')) {
+            const url = new URL(value, `${location.protocol}//${location.hostname}`);
+            return url.pathname.startsWith('/views/') ? url.href : '';
+        }
+        return httpUrl(value);
+    }
+
+    function inlineMd(text) {
+        const pattern = /\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`|\*\*(.+?)\*\*/gi;
+        let result = '';
+        let offset = 0;
+        for (const match of text.matchAll(pattern)) {
+            result += escapeHtml(text.slice(offset, match.index));
+            if (match[1]) {
+                const url = httpUrl(match[2]);
+                const label = escapeHtml(match[1]);
+                result += url ? `<a href="${escapeHtml(url).replace(/"/g, '&quot;')}" target="_blank" rel="noopener noreferrer">${label}</a>` : label;
+            } else if (match[3]) {
+                result += `<code>${escapeHtml(match[3])}</code>`;
+            } else {
+                result += `<strong>${escapeHtml(match[4])}</strong>`;
+            }
+            offset = match.index + match[0].length;
+        }
+        return result + escapeHtml(text.slice(offset));
     }
 
     function splitRow(line) {
@@ -1165,7 +1221,7 @@ if (!sessionId) {
     }
 
     function mdToHtml(text) {
-        const lines = esc(text).split('\n');
+        const lines = String(text ?? '').split(/\r?\n/);
         const out = [];
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i];
@@ -1222,40 +1278,5 @@ if (!sessionId) {
         setTimeout(send, 300);
     }
 </script>
-
-<div id="loginGate" style="display:none;position:fixed;inset:0;background:rgba(20,40,32,.28);z-index:998;
-     align-items:center;justify-content:center;padding:20px;pointer-events:none">
-    <div style="background:#fff;border:1px solid #e3ece7;border-radius:16px;padding:26px 24px;
-         width:100%;max-width:360px;box-shadow:0 18px 50px rgba(16,60,40,.18);text-align:center;pointer-events:auto">
-        <div style="font-size:28px">🔐</div>
-        <h2 style="font-size:16px;margin:10px 0 6px">旅游业务需要登录</h2>
-        <p style="font-size:12px;color:#7b8c84;margin:0 0 14px">用旅游网站账号登录后即可查攻略、发游记、写评论</p>
-        <input id="loginUser" placeholder="手机号 / 用户名" autocomplete="username"
-               style="width:100%;box-sizing:border-box;padding:10px 12px;margin-bottom:8px;
-               border:1px solid #dfeae4;border-radius:10px;font-size:14px;outline:none">
-        <input id="loginPass" type="password" placeholder="密码" autocomplete="current-password"
-               style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #dfeae4;
-               border-radius:10px;font-size:14px;outline:none">
-        <button id="loginBtn" style="margin-top:12px;width:100%;padding:10px;border:none;border-radius:10px;
-                background:#16a34a;color:#fff;font-size:14px;cursor:pointer">登录</button>
-        <p id="loginMsg" style="color:#b42318;font-size:12px;height:16px;margin:8px 0 0"></p>
-        <button id="loginCancel" style="margin-top:6px;width:100%;padding:8px;border:1px solid #dfeae4;
-                border-radius:10px;background:#fff;color:#6b7c75;font-size:12px;cursor:pointer">取消</button>
-    </div>
-</div><div id="gate" style="display:none;position:fixed;inset:0;background:#f7fbf9;z-index:99;
-     align-items:center;justify-content:center;padding:20px">
-    <div style="background:#fff;border:1px solid #e3ece7;border-radius:16px;padding:26px 24px;
-         width:100%;max-width:360px;box-shadow:0 18px 50px rgba(16,60,40,.12);text-align:center">
-        <div style="font-size:28px">🐝</div>
-        <h2 style="font-size:16px;margin:10px 0 6px">请输入访问码</h2>
-        <p style="font-size:12px;color:#7b8c84;margin:0 0 14px">演示站有访问口令，填写后即可试用</p>
-        <input id="gateCode" placeholder="访问码" autocomplete="off"
-               style="width:100%;box-sizing:border-box;padding:10px 12px;border:1px solid #dfeae4;
-               border-radius:10px;font-size:14px;outline:none;text-align:center;letter-spacing:2px">
-        <button id="gateBtn" style="margin-top:12px;width:100%;padding:10px;border:none;border-radius:10px;
-                background:#16a34a;color:#fff;font-size:14px;cursor:pointer">进入</button>
-        <p id="gateMsg" style="color:#b42318;font-size:12px;height:16px;margin:8px 0 0"></p>
-    </div>
-</div>
 </body>
 </html>

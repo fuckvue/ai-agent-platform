@@ -41,8 +41,8 @@ public class WebPageImporter {
     private static final Map<String, String[]> CONTENT_RULES = new LinkedHashMap<>();
 
     static {
-        CONTENT_RULES.put("learn.microsoft.com", new String[]{"main#main", "article", "div.content"});
-        CONTENT_RULES.put("docs.microsoft.com", new String[]{"main#main", "article"});
+        CONTENT_RULES.put("learn.microsoft.com", new String[]{"div.content", "main#main div.content", "main#main", "article"});
+        CONTENT_RULES.put("docs.microsoft.com", new String[]{"div.content", "main#main", "article"});
         CONTENT_RULES.put("help.aliyun.com", new String[]{"div.markdown-body", "article", "div.content"});
         CONTENT_RULES.put("developer.aliyun.com", new String[]{"article", "div.markdown-body"});
         CONTENT_RULES.put("developers.google.com", new String[]{"devsite-content", "article", ".devsite-article-body"});
