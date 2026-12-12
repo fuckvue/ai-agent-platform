@@ -34,7 +34,7 @@ public class OtaKnowledgeTool implements AgentTool {
 
     @Override
     public String description() {
-        return "在 OTA 运维知识库（升级作业手册、历史工单案例、常见问题、故障码说明）中检索。"
+        return "在 OTA 运维知识库和当前租户导入的文档（Word / PDF / TXT / MD）中检索升级作业手册、历史工单案例、常见问题、故障码说明。"
                 + "当用户问升级流程、SOP、某个现象怎么排查、升级失败怎么处理时，先调用本工具。";
     }
 

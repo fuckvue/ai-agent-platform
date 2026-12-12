@@ -120,18 +120,15 @@ public class KnowledgeBaseService {
         result.put("costMs", System.currentTimeMillis() - begin);
         result.put("imageCount", imageCount);
 
-        // 文档域下立刻重建索引；其它域只入库、不参与当前检索
-        if ("doc".equalsIgnoreCase(DomainRuntime.get())) {
-            Map<String, Object> stat = ragService.rebuild();
-            result.put("indexed", true);
-            result.put("docCount", stat.get("docCount"));
-            result.put("chunkCount", stat.get("chunkCount"));
-            Integer chunkCount = (Integer) stat.get("chunkCount");
-            jdbc.update("UPDATE ai_kb_doc SET chunk_count = ? WHERE id = ?", chunkCount, id);
-        } else {
-            result.put("indexed", false);
-            result.put("hint", "当前领域是 " + DomainRuntime.get() + "，文档已入库；用 --spring.profiles.active=doc 启动才会被检索");
-        }
+        Map<String, Object> stat = "doc".equalsIgnoreCase(DomainRuntime.get())
+                ? ragService.rebuild() : ragService.rebuildUploadedDocuments();
+        result.put("indexed", true);
+        result.put("docCount", stat.get("docCount"));
+        result.put("chunkCount", stat.get("chunkCount"));
+        int chunkCount = jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_chunk WHERE doc_id=?",
+                Integer.class, "kb:" + id);
+        result.put("chunkCount", chunkCount);
+        jdbc.update("UPDATE ai_kb_doc SET chunk_count = ? WHERE id = ?", chunkCount, id);
         log.info("文档入库: {} ({} 字符, {} ms)", name, charCount, result.get("costMs"));
         return result;
     }
@@ -174,11 +171,13 @@ public class KnowledgeBaseService {
         result.put("charCount", text.length());
         result.put("sourceUrl", sourceUrl);
         result.put("costMs", System.currentTimeMillis() - begin);
-        if ("doc".equalsIgnoreCase(DomainRuntime.get())) {
-            Map<String, Object> stat = ragService.rebuild();
-            result.put("indexed", true);
-            result.put("chunkCount", stat.get("chunkCount"));
-        }
+        Map<String, Object> stat = "doc".equalsIgnoreCase(DomainRuntime.get())
+                ? ragService.rebuild() : ragService.rebuildUploadedDocuments();
+        result.put("indexed", true);
+        int chunkCount = jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_chunk WHERE doc_id=?",
+                Integer.class, "kb:" + id);
+        result.put("chunkCount", chunkCount);
+        jdbc.update("UPDATE ai_kb_doc SET chunk_count = ? WHERE id = ?", chunkCount, id);
         return result;
     }
 

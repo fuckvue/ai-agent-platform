@@ -7,7 +7,9 @@ import com.kawa.ai.auth.AuthUser;
 import com.kawa.ai.governance.ApprovalExecution;
 import com.kawa.ai.governance.ApprovalStore;
 import com.kawa.ai.governance.ToolGovernor;
+import com.kawa.ai.domain.DomainRuntime;
 import com.kawa.ai.kb.KnowledgeBaseService;
+import com.kawa.ai.rag.RagService;
 import com.kawa.ai.tenant.TenantContext;
 import com.kawa.ai.tool.AgentTool;
 import com.kawa.ai.tool.ToolOutcome;
@@ -45,6 +47,7 @@ class TenantApprovalIntegrationTest {
     @Autowired JdbcTemplate jdbc;
     @Autowired ApprovalStore approvals;
     @Autowired KnowledgeBaseService kb;
+    @Autowired RagService rag;
     @Autowired ObjectMapper mapper;
     @MockBean AuthStore users;
     @SpyBean ToolGovernor governor;
@@ -65,7 +68,10 @@ class TenantApprovalIntegrationTest {
         doReturn(Optional.of(tool)).when(governor).findToolForApproval("write_test");
     }
 
-    @AfterEach void clearContext() { TenantContext.clear(); }
+    @AfterEach void clearContext() {
+        TenantContext.clear();
+        org.springframework.test.util.ReflectionTestUtils.setField(DomainRuntime.class, "current", "doc");
+    }
 
     private void register(String tenant, long id) {
         if (jdbc.queryForObject("SELECT COUNT(*) FROM ai_tenant_member WHERE tenant_id=? AND user_id=?", Integer.class, tenant, id) == 0) {
@@ -171,6 +177,32 @@ class TenantApprovalIntegrationTest {
         assertEquals(id, approval("uncertain", "{}"));
         mvc.perform(as(post("/ai/approvals/{id}/reject", id), A, 102)).andExpect(jsonPath("$.code").value(409));
         verify(governor, times(1)).executeDirect(eq("write_test"), any());
+    }
+
+    @Test void uploadedDocumentsAreIndexedAndSearchableInOtaDomainWithoutCrossTenantResults() {
+        org.springframework.test.util.ReflectionTestUtils.setField(DomainRuntime.class, "current", "ota");
+        TenantContext.set(A);
+        long id = -1;
+        try {
+            String text = "OTA integration probe quartzota. ".repeat(120);
+            java.util.Map<String, Object> imported = kb.importText("ota-knowledge-probe.txt", text, null);
+            id = ((Number) imported.get("id")).longValue();
+            long indexedId = id;
+
+            assertEquals(Boolean.TRUE, imported.get("indexed"));
+            assertTrue(((Number) imported.get("chunkCount")).intValue() > 0);
+            assertTrue(rag.search("quartzota", 5).stream()
+                    .anyMatch(hit -> ("kb:" + indexedId).equals(hit.getChunk().getDocId())));
+
+            TenantContext.set(B);
+            assertTrue(rag.search("quartzota", 5).stream()
+                    .noneMatch(hit -> ("kb:" + indexedId).equals(hit.getChunk().getDocId())));
+        } finally {
+            TenantContext.set(A);
+            if (id > 0) kb.delete(id);
+            TenantContext.clear();
+            org.springframework.test.util.ReflectionTestUtils.setField(DomainRuntime.class, "current", "doc");
+        }
     }
 
     private long addDocument(String tenant, String name, String text) {

@@ -80,7 +80,7 @@ docker build -t ai-agent-platform-langgraph:latest ./agent-adapters/python-graph
 docker compose config --quiet
 ```
 
-2026-12-13 在 Docker Desktop Linux 引擎完成验证。两个镜像构建成功，Java 容器的 `/actuator/health` 为 `UP`，`/` 和 `/ui/` 均返回 HTTP 200；Python 容器的 `/health` 返回 `UP`。构建上下文会排除本机 `frontend/node_modules` 与 `frontend/dist`，避免将 Windows 原生依赖覆盖进 Linux 镜像。
+2026-12-13 在 Docker Desktop Linux 引擎完成验证。两个镜像构建成功，Java 容器的 `/actuator/health` 为 `UP`，`/` 和 `/ui/` 均返回 HTTP 200；Python 容器的 `/health` 返回 `UP`。构建上下文会排除本机 `frontend/node_modules` 与 `frontend/dist`，避免将 Windows 原生依赖覆盖进 Linux 镜像。 本次知识库修复后，`mvn -B test` 全部 20 项通过，`docker build -t ai-agent-platform:1.0.0 .` 构建成功。
 
 ## 架构
 
@@ -256,9 +256,11 @@ curl -X POST "http://127.0.0.1:8080/ai/session/clear?sessionId=r1"
 | **URL 导入** | `POST /ai/kb/import-url?url=` | 抓网页 → 转 Markdown → 入库（百科/博客/文档页） |
 | **整模块导入** | `POST /ai/kb/import-module?url=` | 给教程/仓库入口，自动发现下属页面并全部入库；`GET /ai/kb/discover` 可先看范围 |
 | **对话导入** | 工具 `kb_import`（需 operator 及以上） | 在对话里说「把这个链接加入知识库」，模型直接抓取入库 |
+| 图片 | 上传时自动抽取 | PDF/DOCX 内嵌图片存 `data/kb-images/{docId}/`，`GET /ai/kb/image/{id}` 访问 |
 
 支持的站点、抓取策略、**哪些页面注定抓不到**，见 [docs/知识库导入.md](docs/知识库导入.md)。
-| 图片 | 上传时自动抽取 | PDF/DOCX 内嵌图片存 `data/kb-images/{docId}/`，`GET /ai/kb/image/{id}` 访问 |
+
+上传或导入的文档会自动切块并建立租户隔离索引。OTA Agent 的 `search_ota_knowledge` 会同时检索 OTA 原生语料和当前租户导入的文档，其他领域的业务语料仍按领域隔离。
 
 URL 导入**支持的站点**（按站点定制抓取规则）：
 

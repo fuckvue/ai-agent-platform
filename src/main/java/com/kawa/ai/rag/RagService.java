@@ -82,6 +82,10 @@ public class RagService {
         return embedder.name() + "@" + d;
     }
 
+    private String uploadedDocumentIndexKey() {
+        return embedder.name() + "@uploaded-documents";
+    }
+
     // ------------------------------------------------------------------ 建索引
 
     /**
@@ -94,14 +98,31 @@ public class RagService {
         if (documents) {
             jdbc.queryForObject("SELECT tenant_id FROM ai_tenant WHERE tenant_id=? FOR UPDATE", String.class, TenantContext.get());
         }
-        List<RagDoc> docs = loadDocs();
+        return rebuildIndex(loadDocs(), documents, begin);
+    }
+
+    /** 为当前租户的上传文档单独建索引，不触碰当前领域的原生语料或其他租户。 */
+    @Transactional(rollbackFor = Exception.class)
+    public Map<String, Object> rebuildUploadedDocuments() {
+        String tenantId = TenantContext.get();
+        jdbc.queryForObject("SELECT tenant_id FROM ai_tenant WHERE tenant_id=? FOR UPDATE", String.class, tenantId);
+        RagSource uploadedSource = sources.stream()
+                .filter(source -> "uploaded-doc".equals(source.name()))
+                .findFirst()
+                .orElseThrow(() -> new IllegalStateException("未注册上传文档知识库"));
+        return rebuildIndex(uploadedSource.load(), true, System.currentTimeMillis());
+    }
+
+    private Map<String, Object> rebuildIndex(List<RagDoc> docs, boolean documents, long begin) {
         int chunkSize = props.getRag().getChunkSize();
         int overlap = props.getRag().getChunkOverlap();
         int maxContent = props.getSource().getMaxContentChars();
+        Timestamp now = new Timestamp(begin);
 
         for (String table : new String[]{"ai_rag_chunk", "ai_rag_doc"}) {
             if (documents) {
-                jdbc.update("DELETE FROM " + table + " WHERE doc_id IN (SELECT rag_doc_id FROM ai_kb_owner WHERE tenant_id=?)", TenantContext.get());
+                jdbc.update("DELETE FROM " + table + " WHERE doc_id IN (SELECT rag_doc_id FROM ai_kb_owner WHERE tenant_id=?)",
+                        TenantContext.get());
             } else {
                 jdbc.update("DELETE FROM " + table + " WHERE doc_id NOT LIKE 'kb:%'");
             }
@@ -109,9 +130,8 @@ public class RagService {
 
         List<Object[]> docRows = new ArrayList<>();
         List<Object[]> chunkRows = new ArrayList<>();
-        Timestamp now = new Timestamp(begin);
         int chunkCount = 0;
-
+        String modelKey = documents ? uploadedDocumentIndexKey() : indexKey();
         for (RagDoc doc : docs) {
             String text = doc.getText() == null ? "" : doc.getText();
             if (text.length() > maxContent) {
@@ -124,12 +144,12 @@ public class RagService {
             if (pieces.isEmpty()) {
                 pieces = Collections.singletonList(HtmlText.oneLine(doc.getSummary(), chunkSize));
             }
-            int idx = 0;
+            int chunkIndex = 0;
             for (String piece : pieces) {
-                float[] vec = embedder.embed(doc.getTitle() + " " + doc.getDestName() + " " + piece);
+                float[] vector = embedder.embed(doc.getTitle() + " " + doc.getDestName() + " " + piece);
                 chunkRows.add(new Object[]{doc.getDocId(), doc.getDocType(), doc.getTitle(), doc.getDestName(),
-                        doc.getUrl(), idx++, piece, TextChunker.tokenLength(piece),
-                        toJson(vec), vec.length, indexKey(), now});
+                        doc.getUrl(), chunkIndex++, piece, TextChunker.tokenLength(piece), toJson(vector),
+                        vector.length, modelKey, now});
                 chunkCount++;
             }
         }
@@ -144,9 +164,10 @@ public class RagService {
         }
 
         long cost = System.currentTimeMillis() - begin;
-        if (!documents) jdbc.update("INSERT INTO ai_rag_meta(built_at,doc_count,chunk_count,vector_dim,embed_model,cost_ms) VALUES(?,?,?,?,?,?)",
-                now, docs.size(), chunkCount, embedder.dim(), indexKey(), cost);
-
+        if (!documents) {
+            jdbc.update("INSERT INTO ai_rag_meta(built_at,doc_count,chunk_count,vector_dim,embed_model,cost_ms) VALUES(?,?,?,?,?,?)",
+                    now, docs.size(), chunkCount, embedder.dim(), indexKey(), cost);
+        }
         int loaded = documents ? chunkCount : loadIndex();
         Map<String, Object> stat = new LinkedHashMap<>();
         stat.put("docCount", docs.size());
@@ -155,8 +176,11 @@ public class RagService {
         stat.put("vectorDim", embedder.dim());
         stat.put("embedModel", embedder.name());
         stat.put("costMs", cost);
-        if (!documents) lastBuildRef.set(stat);
-        log.info("RAG 索引重建完成: 文档 {} 篇, 切块 {} 个, 向量模型 {}, 耗时 {} ms", docs.size(), chunkCount, embedder.name(), cost);
+        if (!documents) {
+            lastBuildRef.set(stat);
+        }
+        log.info("RAG 索引重建完成: 文档 {} 篇, 切块 {} 个, 向量模型 {}, 耗时 {} ms",
+                docs.size(), chunkCount, embedder.name(), cost);
         return stat;
     }
 
@@ -217,10 +241,12 @@ public class RagService {
         String filter = documents
                 ? "doc_id IN (SELECT rag_doc_id FROM ai_kb_owner WHERE tenant_id=?)"
                 : "doc_id NOT LIKE 'kb:%'";
-        Object[] params = documents ? new Object[]{indexKey(), embedder.dim(), TenantContext.get()}
+        String modelFilter = documents ? "embed_model IN (?,?)" : "embed_model=?";
+        Object[] params = documents
+                ? new Object[]{uploadedDocumentIndexKey(), indexKey(), embedder.dim(), TenantContext.get()}
                 : new Object[]{indexKey(), embedder.dim()};
         jdbc.query("SELECT id,doc_id,doc_type,title,dest_name,url,chunk_index,content,token_len,vector FROM ai_rag_chunk"
-                        + " WHERE embed_model=? AND vector_dim=? AND " + filter + " ORDER BY doc_id,chunk_index",
+                        + " WHERE " + modelFilter + " AND vector_dim=? AND " + filter + " ORDER BY doc_id,chunk_index",
                 (RowCallbackHandler) rs -> {
                     Chunk c = new Chunk();
                     c.setId(rs.getLong("id"));
@@ -246,7 +272,15 @@ public class RagService {
 
     public List<Hit> search(String query, int topK) {
         Snapshot current = documentDomain() ? readSnapshot(true) : snapshot;
-        List<Chunk> chunks = current.chunks;
+        List<Chunk> chunks = new ArrayList<>(current.chunks);
+        if (!documentDomain()) {
+            chunks.addAll(readSnapshot(true).chunks);
+            List<String> texts = new ArrayList<>(chunks.size());
+            for (Chunk chunk : chunks) {
+                texts.add(chunk.searchText());
+            }
+            current = new Snapshot(chunks, texts);
+        }
         if (chunks.isEmpty()) {
             return Collections.emptyList();
         }
