@@ -30,6 +30,8 @@
             </script>
         </div>
         <div class="main" id="app" v-cloak>
+            <p v-if="!detailLoaded" role="status">{{detailStatus}}</p>
+            <div v-show="detailLoaded" style="display: contents">
             <div class="set_index" id="_j_cover_box" style="height: 449.667px;">
                 <div class="set_bg _j_load_cover"
                      style='z-index: 1; opacity: 1;' :style='{"background":"url("+detail.coverUrl+")"}'
@@ -110,7 +112,7 @@
                             </ul>
                         </div>
                     </div>
-                    <div class="vc_article vc_articleT" v-html="content && content.content" style="width: 100%"></div>
+                    <div class="vc_article vc_articleT" v-html="displayContent(content && content.content)" style="width: 100%"></div>
 
                     <div>
                         <div class="mfw-cmt-wrap" id="_j_reply_list">
@@ -141,21 +143,21 @@
                                 <div class="mcmt-con-wrap clearfix">
                                     <div class="mcmt-con">
 
-                                        <div v-if="c.type==1">
+                                        <div v-if="c.type==1 && c.refComment">
                                             <div class="mcmt-quote">
                                                 <p>引用 {{c.refComment.nickname}} 发表于 {{c.refComment.createTime}} 的回复：</p>
-                                                <p class="_j_reply_content" v-html="c.refComment.content"></p>
+                                                <p class="_j_reply_content" v-html="displayContent(c.refComment.content)"></p>
                                             </div>
                                             <div class="mcmt-word">
                                                 <p class="_j_reply_content">回复{{c.refComment.nickname}}：<span
-                                                        v-html="c.content"></span></p>
+                                                        v-html="displayContent(c.content)"></span></p>
                                             </div>
                                         </div>
                                         <div v-else>
                                             <div class="mcmt-quote">
                                             </div>
                                             <div class="mcmt-word">
-                                                <p class="_j_reply_content" v-html='c.content'></p>
+                                                <p class="_j_reply_content" v-html="displayContent(c.content)"></p>
                                             </div>
                                         </div>
                                     </div>
@@ -1742,6 +1744,7 @@
                 </div>
             </div>
 
+            </div>
         </div>
 
         <div class="footer" id="footer">

@@ -105,9 +105,11 @@
 
             <!--show明细--->
             <div class="add_menber" id="showModal" style="display:none">
-                <ul class=" page-content" v-html="content">
-
-                </ul>
+                <div class="page-content">
+                    <div style="white-space: pre-wrap; overflow-wrap: anywhere" v-text="content"></div>
+                    <img v-for="(image, index) in previewImages" :key="index" :src="image.url" :alt="image.alt"
+                         loading="lazy" style="display: block; max-width: 100%; margin-top: 8px">
+                </div>
             </div>
 
             <div class="add_menber" id="auditModal" style="display:none">

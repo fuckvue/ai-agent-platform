@@ -44,12 +44,13 @@ public class ToolMetrics {
         // 用参数传时间戳，不依赖具体数据库的时间函数
         java.sql.Timestamp since = new java.sql.Timestamp(
                 System.currentTimeMillis() - Math.max(1, hours) * 3600_000L);
-        String cond = "created_at >= ?";
+        String cond = "tenant_id = ? AND created_at >= ?";
+        String tenantId = TenantContext.get();
         try {
             Map<String, Object> total = jdbc.queryForMap(
                     "SELECT COUNT(*) AS total,"
                             + " SUM(CASE WHEN ok THEN 1 ELSE 0 END) AS okCount,"
-                            + " AVG(cost_ms) AS avgCost FROM ai_tool_stat WHERE " + cond, since);
+                            + " AVG(cost_ms) AS avgCost FROM ai_tool_stat WHERE " + cond, tenantId, since);
             out.put("total", toLong(total.get("total")));
             out.put("ok", toLong(total.get("okCount")));
             long total0 = toLong(total.get("total"));
@@ -62,7 +63,7 @@ public class ToolMetrics {
                     "SELECT tool, COUNT(*) AS calls,"
                             + " SUM(CASE WHEN ok THEN 1 ELSE 0 END) AS okCount,"
                             + " ROUND(AVG(cost_ms)) AS avgCost, MAX(cost_ms) AS maxCost"
-                            + " FROM ai_tool_stat WHERE " + cond + " GROUP BY tool ORDER BY calls DESC", since);
+                            + " FROM ai_tool_stat WHERE " + cond + " GROUP BY tool ORDER BY calls DESC", tenantId, since);
             List<Map<String, Object>> rows = new ArrayList<>();
             for (Map<String, Object> r : byTool) {
                 long calls = toLong(r.get("calls"));
@@ -81,7 +82,7 @@ public class ToolMetrics {
 
             out.put("recentFailures", jdbc.queryForList(
                     "SELECT tool, error, created_at AS \"createdAt\" FROM ai_tool_stat"
-                            + " WHERE ok = FALSE AND " + cond + " ORDER BY id DESC LIMIT 10", since));
+                            + " WHERE ok = FALSE AND " + cond + " ORDER BY id DESC LIMIT 10", tenantId, since));
         } catch (Exception e) {
             log.warn("汇总工具统计失败: {}", e.getMessage());
             out.put("error", e.getMessage());

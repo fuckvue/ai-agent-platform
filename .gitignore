@@ -9,3 +9,5 @@ data/
 .DS_Store
 # 本地密钥覆盖文件
 docker-compose.local.yml
+agent-adapters/spring-ai-demo/target/
+agent-adapters/python-graph/__pycache__/

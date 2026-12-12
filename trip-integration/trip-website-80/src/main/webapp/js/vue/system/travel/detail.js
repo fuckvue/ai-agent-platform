@@ -1,31 +1,81 @@
-//(扮酷小蚂)  ---><img....>
-//将 (中文)   格式数据替换成标签图片:
-function emoji(str) {
-    //表情图片资源, 从马蜂窝扣出来的, 可以百度:
-    //1:HttpURLConnection 使用  jdk自带的 代码中如何发起http请求
-    //   RestTemplate  项目发短信用到
-    //2:HttpClient  第三方http请求发送的框架
-    //RestTemplate(client)
-    //3:webmagic  专门用于爬虫框架
+// 游记和评论来自外部服务。保留可显示的正文格式，只复制允许的标签和属性。
+var travelContentTags = new Set('a b blockquote br code del div em figcaption figure h1 h2 h3 h4 h5 h6 hr i img li ol p pre s span strong table tbody td th thead tr u ul'.split(' '));
+var travelDiscardTags = new Set(['script', 'style', 'template', 'iframe', 'object', 'embed', 'svg', 'math']);
 
-    //str=现金付款山东省看得(大笑小蜂)见风科技适(大笑小蜂)得府君书(得意小蜂)的开发决胜巅峰
+function travelContentUrl(value) {
+    if (!value) return '';
+    try {
+        var url = new URL(value, window.location.href);
+        return url.protocol === 'https:' || url.protocol === 'http:' ? url.href : '';
+    } catch (error) {
+        return '';
+    }
+}
 
-    //匹配中文
-    var reg = /\([\u4e00-\u9fa5A-Za-z]*\)/g;
-    var matchArr = str.match(reg);  //[(大笑小蜂), 大笑小蜂),(得意小蜂)]
-    if (!matchArr) {
-        return str;
+function displayTravelContent(html, expandEmoji) {
+    var source = document.createElement('template');
+    source.innerHTML = String(html == null ? '' : html);
+    var output = document.createElement('div');
+    function copyChildren(from, to) {
+        for (var child of from.childNodes) {
+            if (child.nodeType === Node.TEXT_NODE) {
+                if (expandEmoji) {
+                    appendCommentText(to, child.textContent);
+                } else {
+                    to.appendChild(document.createTextNode(child.textContent));
+                }
+                continue;
+            }
+            if (child.nodeType !== Node.ELEMENT_NODE || child.namespaceURI !== 'http://www.w3.org/1999/xhtml') continue;
+            var tag = child.localName;
+            if (travelDiscardTags.has(tag)) continue;
+            if (!travelContentTags.has(tag)) {
+                copyChildren(child, to);
+                continue;
+            }
+            var element = document.createElement(tag);
+            if (tag === 'img' || tag === 'a') {
+                var attribute = tag === 'img' ? 'src' : 'href';
+                var url = travelContentUrl(child.getAttribute(attribute));
+                if (url) element.setAttribute(attribute, url);
+                if (tag === 'img') {
+                    if (!url) continue;
+                    element.alt = child.getAttribute('alt') || '';
+                    element.loading = 'lazy';
+                    if (child.classList.contains('cmt-img')) element.className = 'cmt-img';
+                    if (child.getAttribute('width') === '28') element.width = 28;
+                }
+            }
+            copyChildren(child, element);
+            to.appendChild(element);
+        }
     }
-    for (var i = 0; i < matchArr.length; i++) {
-        str = str.replace(matchArr[i], '<img src="' + EMOJI_MAP[matchArr[i]] + '"style="width: width:28px;"/>')
-    }
-    return str;
+    copyChildren(source.content, output);
+    return output.innerHTML;
+}
+
+function appendCommentText(parent, text) {
+    var tokens = text.split(/(\([\u4e00-\u9fa5A-Za-z]+\))/g);
+    tokens.forEach(function (token, index) {
+        var url = index % 2 === 1 && typeof EMOJI_MAP !== 'undefined' && travelContentUrl(EMOJI_MAP[token]);
+        if (!url) {
+            parent.appendChild(document.createTextNode(token));
+            return;
+        }
+        var image = document.createElement('img');
+        image.src = url;
+        image.alt = token;
+        image.width = 28;
+        parent.appendChild(image);
+    });
 }
 
 var vue = new Vue({
     el: "#app",
     data: {
         param: {},
+        detailStatus: '正在加载游记…',
+        detailLoaded: false,
         page: {},
         content: {}, //内容
         detail: {
@@ -40,6 +90,7 @@ var vue = new Vue({
         travels: []
     },
     methods: {
+        displayContent: displayTravelContent,
         //表情处理-列表
         emotionClick: function (e) {
             e.stopPropagation();
@@ -87,7 +138,8 @@ var vue = new Vue({
         //评论添加
         commentAdd: function (e) {
 
-            var content = $("#commentContent").val();
+            if (!this.detailLoaded) return;
+            var content = $("#commentContent").val().trim();
             if (!content) {
                 popup("评论不能为空");
                 return;
@@ -95,7 +147,7 @@ var vue = new Vue({
             var param = {};
             param.travelId = vue.detail.id;
             param.travelTitle = vue.detail.title;
-            param.content = emoji(content);
+            param.content = displayTravelContent(content, true);
 
             param.type = $("#commentTpye").val();
 
@@ -120,7 +172,7 @@ var vue = new Vue({
             travelId = travelId || getParams().id;
             //游记评论不分页
             ajaxGet("comment", "/travels/comments/query", {travelId: travelId}, function (data) {
-                vue.comments = data.data;
+                vue.comments = Array.isArray(data.data) ? data.data : [];
             })
         },
 
@@ -129,20 +181,31 @@ var vue = new Vue({
             //游记
             ajaxGet("article", "/travels/detail", {id: this.param.id}, function (data) {
                 if (!data.data) {
-                    popup("这篇游记不存在或已被删除");
+                    vue.detailStatus = '这篇游记不存在或已被删除。';
                     return;
                 }
-                vue.detail = data.data;
+                vue.detail = Object.assign({author: {}, dest: {}}, data.data, {
+                    author: data.data.author || {}, dest: data.data.dest || {}
+                });
                 // 没有正文时给空对象，避免模板 content.content 抛错把整页渲染打断
                 vue.content = data.data.content || {content: ""};
-                vue.param.destId = vue.detail.destId;
-            })
+                vue.detailLoaded = true;
+                vue.queryComments(vue.detail.id);
+                vue.param.destId = vue.detail.destId || vue.detail.dest.id;
+                if (vue.param.destId) {
+                    vue.queryToasts();
+                    vue.queryStrViewnnumTop3();
+                    vue.queryTravelViewnnumTop3();
+                }
+            }, function () {
+                vue.detailStatus = '游记加载失败，请刷新后重试。';
+            });
         },
         //吐司
         queryToasts: function () {
             ajaxGet("article", "/destinations/toasts", {destId: this.param.destId}, function (data) {
                 // toasts 为空时 pop() 返回 undefined，会让模板 dest.id 抛错导致整页空白
-                var list = data.data || [];
+                var list = Array.isArray(data.data) ? data.data.slice() : [];
                 vue.dest = list.length ? list.pop() : {};
                 vue.toasts = list;
             })
@@ -150,13 +213,13 @@ var vue = new Vue({
         //攻略点击量前3
         queryStrViewnnumTop3: function () {
             ajaxGet("article", "/destinations/strategies/viewnnumTop3", {destId: this.param.destId}, function (data) {
-                vue.strategies = data.data;
+                vue.strategies = Array.isArray(data.data) ? data.data : [];
             });
         },
         //游记点击量前3
         queryTravelViewnnumTop3: function () {
             ajaxGet("article", "/destinations/travels/viewnnumTop3", {destId: this.param.destId}, function (data) {
-                vue.travels = data.data;
+                vue.travels = Array.isArray(data.data) ? data.data : [];
             })
         }
     },
@@ -167,12 +230,11 @@ var vue = new Vue({
     },
     mounted: function () {
         this.param = getParams();
+        if (!/^\d+$/.test(this.param.id || '')) {
+            this.detailStatus = '游记链接缺少有效编号。';
+            return;
+        }
         this.queryDetail();
-        this.queryToasts();
-        this.queryStrViewnnumTop3();
-        this.queryTravelViewnnumTop3();
-        this.queryComments();
-
     }
 });
 

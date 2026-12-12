@@ -76,6 +76,25 @@ class TenantApprovalIntegrationTest {
         when(users.getByReference(AuthStore.digest(user.getToken()))).thenReturn(user);
     }
 
+    @Test void toolStatsOnlyIncludeTheActiveTenant() throws Exception {
+        jdbc.update("INSERT INTO ai_tool_stat(tenant_id, tool, ok, cost_ms, error, created_at) VALUES(?,?,FALSE,?, ?, CURRENT_TIMESTAMP)",
+                A, "stats_alpha", 3, "alpha summary");
+        jdbc.update("INSERT INTO ai_tool_stat(tenant_id, tool, ok, cost_ms, error, created_at) VALUES(?,?,FALSE,?, ?, CURRENT_TIMESTAMP)",
+                B, "stats_beta", 8, "beta summary");
+        try {
+            mvc.perform(as(get("/ai/tool-stats"), A, 101)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.byTool[0].tool").value("stats_alpha"))
+                    .andExpect(jsonPath("$.data.recentFailures[0].error").value("alpha summary"));
+            mvc.perform(as(get("/ai/tool-stats"), B, 201)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.total").value(1))
+                    .andExpect(jsonPath("$.data.byTool[0].tool").value("stats_beta"))
+                    .andExpect(jsonPath("$.data.recentFailures[0].error").value("beta summary"));
+        } finally {
+            jdbc.update("DELETE FROM ai_tool_stat WHERE tool IN (?, ?)", "stats_alpha", "stats_beta");
+        }
+    }
+
     @Test void privateDocumentsAreScopedAcrossHttpSearchToolsAndMcp() throws Exception {
         long a = addDocument(A, "alphaquartz", "Confidential alphaquartz research record for tenant alpha");
         long b = addDocument(B, "betagarnet", "Confidential betagarnet research record for tenant beta");
