@@ -13,7 +13,8 @@ services:
       - TRIP_API_BASE=http://trip-gateway:9999
       - SPRING_PROFILES_ACTIVE=trip
       - LANGGRAPH_BASE_URL=http://langgraph:8090
-      - 'SPRING_APPLICATION_JSON={"trip":{"ai":{"domain":"ota","demo":{"enabled":true,"accessCode":"demo3405","dailyLimitPerIp":200}}}}'
+      # 本地开发默认关闭演示保护（不需要访问码）；需要公网演示时在 docker-compose.local.yml 里覆盖
+      - 'SPRING_APPLICATION_JSON={"trip":{"ai":{"domain":"ota","demo":{"enabled":false}}}}'
       - REDIS_PORT=6379
     networks:
       - trip-cloud
