@@ -44,6 +44,7 @@ async function sendMessage(text = prompt.value) {
         const payload = JSON.parse(data)
         if (eventName === 'delta') answer.content += payload.text || payload.delta || ''
         if (eventName === 'reset') answer.content = ''
+        if (eventName === 'done') answer.content = payload.answer || answer.content
         if (eventName === 'tool') answer.tools.push(payload.name || payload.toolName || '工具调用')
         if (eventName === 'error') throw new Error(payload.message || '生成失败')
         await nextTick()

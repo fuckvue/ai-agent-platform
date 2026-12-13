@@ -11,6 +11,8 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowCallbackHandler;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -44,6 +46,7 @@ public class RagService {
     private final ObjectMapper mapper;
     /** 各领域语料源（攻略 / 游记 / OTA 文档） */
     private final List<RagSource> sources;
+    private final TransactionTemplate transactions;
 
     /** 内存快照，重建时整体替换，检索无锁 */
     private static final class Snapshot {
@@ -58,12 +61,13 @@ public class RagService {
     private final AtomicReference<Map<String, Object>> lastBuildRef = new AtomicReference<>(new HashMap<>());
 
     public RagService(JdbcTemplate jdbc, AiProperties props, EmbeddingModel embedder, ObjectMapper mapper,
-                      List<RagSource> sources) {
+                      List<RagSource> sources, PlatformTransactionManager transactionManager) {
         this.jdbc = jdbc;
         this.props = props;
         this.embedder = embedder;
         this.mapper = mapper;
         this.sources = sources;
+        this.transactions = new TransactionTemplate(transactionManager);
     }
 
     private String s() {
@@ -111,6 +115,28 @@ public class RagService {
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("未注册上传文档知识库"));
         return rebuildIndex(uploadedSource.load(), true, System.currentTimeMillis());
+    }
+
+    /** 在当前租户的请求中恢复旧文档或向量模型切换后缺失的索引。 */
+    public void ensureUploadedDocumentIndex() {
+        if (!uploadedDocumentsNeedIndex()) return;
+        transactions.executeWithoutResult(status -> {
+            jdbc.queryForObject("SELECT tenant_id FROM ai_tenant WHERE tenant_id=? FOR UPDATE",
+                    String.class, TenantContext.get());
+            if (uploadedDocumentsNeedIndex()) {
+                rebuildUploadedDocuments();
+            }
+        });
+    }
+
+    private boolean uploadedDocumentsNeedIndex() {
+        Integer missing = jdbc.queryForObject(
+                "SELECT COUNT(*) FROM ai_kb_doc d JOIN ai_kb_owner o ON o.doc_id=d.id"
+                        + " WHERE o.tenant_id=? AND d.status='READY' AND d.char_count>0"
+                        + " AND NOT EXISTS (SELECT 1 FROM ai_rag_chunk c WHERE c.doc_id=o.rag_doc_id"
+                        + " AND c.embed_model IN (?,?) AND c.vector_dim=?)",
+                Integer.class, TenantContext.get(), uploadedDocumentIndexKey(), indexKey(), embedder.dim());
+        return missing != null && missing > 0;
     }
 
     private Map<String, Object> rebuildIndex(List<RagDoc> docs, boolean documents, long begin) {
@@ -163,6 +189,12 @@ public class RagService {
                     + " VALUES(?,?,?,?,?,?,?,?,?,?,?,?)", chunkRows);
         }
 
+        if (documents) {
+            for (RagDoc doc : docs) {
+                jdbc.update("UPDATE ai_kb_doc SET chunk_count=(SELECT COUNT(*) FROM ai_rag_chunk WHERE doc_id=?)"
+                        + " WHERE id=?", doc.getDocId(), doc.getSourceId());
+            }
+        }
         long cost = System.currentTimeMillis() - begin;
         if (!documents) {
             jdbc.update("INSERT INTO ai_rag_meta(built_at,doc_count,chunk_count,vector_dim,embed_model,cost_ms) VALUES(?,?,?,?,?,?)",
@@ -271,19 +303,25 @@ public class RagService {
     // ------------------------------------------------------------------ 检索
 
     public List<Hit> search(String query, int topK) {
-        Snapshot current = documentDomain() ? readSnapshot(true) : snapshot;
-        List<Chunk> chunks = new ArrayList<>(current.chunks);
-        if (!documentDomain()) {
-            chunks.addAll(readSnapshot(true).chunks);
-            List<String> texts = new ArrayList<>(chunks.size());
-            for (Chunk chunk : chunks) {
-                texts.add(chunk.searchText());
-            }
-            current = new Snapshot(chunks, texts);
-        }
-        if (chunks.isEmpty()) {
-            return Collections.emptyList();
-        }
+        ensureUploadedDocumentIndex();
+        Snapshot documents = readSnapshot(true);
+        if (documentDomain()) return searchSnapshot(query, topK, documents);
+        List<Chunk> chunks = new ArrayList<>(snapshot.chunks);
+        chunks.addAll(documents.chunks);
+        List<String> texts = new ArrayList<>(chunks.size());
+        for (Chunk chunk : chunks) texts.add(chunk.searchText());
+        return searchSnapshot(query, topK, new Snapshot(chunks, texts));
+    }
+
+    /** 文档工具仅返回当前租户导入的文档。 */
+    public List<Hit> searchUploadedDocuments(String query, int topK) {
+        ensureUploadedDocumentIndex();
+        return searchSnapshot(query, topK, readSnapshot(true));
+    }
+
+    private List<Hit> searchSnapshot(String query, int topK, Snapshot current) {
+        List<Chunk> chunks = current.chunks;
+        if (chunks.isEmpty()) return Collections.emptyList();
         int k = topK > 0 ? topK : props.getRag().getTopK();
         float[] qVec = embedder.embed(query);
         double[] vectorScores = new double[chunks.size()];

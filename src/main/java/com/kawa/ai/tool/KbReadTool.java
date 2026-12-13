@@ -26,7 +26,7 @@ public class KbReadTool implements AgentTool {
 
     @Override
     public String domain() {
-        return "doc";
+        return "*";
     }
 
     @Override
@@ -88,6 +88,9 @@ public class KbReadTool implements AgentTool {
         root.put("truncated", end < content.length());
         root.put("content", slice);
         root.put("text", "《" + doc.get("name") + "》正文节选（第 " + start + "~" + end + " 字）：\n" + slice);
-        return ToolOutcome.of(root);
+        return ToolOutcome.of(root, java.util.List.of(Citation.builder()
+                .docType("kb").sourceId(id)
+                .title(String.valueOf(doc.get("name"))).url("/ai/?kb=" + id)
+                .snippet(slice.substring(0, Math.min(slice.length(), 160))).build()));
     }
 }

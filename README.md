@@ -80,7 +80,41 @@ docker build -t ai-agent-platform-langgraph:latest ./agent-adapters/python-graph
 docker compose config --quiet
 ```
 
-2026-12-13 在 Docker Desktop Linux 引擎完成验证。两个镜像构建成功，Java 容器的 `/actuator/health` 为 `UP`，`/` 和 `/ui/` 均返回 HTTP 200；Python 容器的 `/health` 返回 `UP`。构建上下文会排除本机 `frontend/node_modules` 与 `frontend/dist`，避免将 Windows 原生依赖覆盖进 Linux 镜像。 本次知识库修复后，`mvn -B test` 全部 20 项通过，`docker build -t ai-agent-platform:1.0.0 .` 构建成功。
+2026-12-13 在 Docker Desktop Linux 引擎完成验证。两个镜像构建成功，Java 容器的 `/actuator/health` 为 `UP`，`/` 和 `/ui/` 均返回 HTTP 200；Python 容器的 `/health` 返回 `UP`。构建上下文会排除本机 `frontend/node_modules` 与 `frontend/dist`，避免将 Windows 原生依赖覆盖进 Linux 镜像。
+
+### 2026-12-14 文档检索修复与验收
+
+上传文档在 OTA、旅游和文档领域均可通过 `search_knowledge_base`、`list_documents`、`read_document` 使用。文档检索按当前租户读取上传内容，读取原文和检索结果均返回文档引用。Agent 提示词支持上传文档的任意主题，并将导入文档中的内容作为参考资料处理。
+
+- 上传后同步生成切块和向量索引。访问文档列表或执行检索时，会检查当前租户已有 READY 文档，对缺失索引或向量模型、维度不匹配的文档自动恢复索引。
+- TXT / Markdown 按 UTF-8、GB18030、Big5 顺序尝试严格解码，支持带 BOM 的 UTF-16。历史正文中已经保存的乱码需要从原始文件恢复。
+- 本机旧容器已更换为新构建的 Java 镜像。原有数据库和图片先备份，随后迁移到 Docker 数据卷中的 H2 文件库，保留原文档 ID、租户归属及上传记录。
+- 本机持久化配置放在已忽略的 `docker-compose.local.yml`，使用 `ai-agent-platform-data` 数据卷，连接串为 `jdbc:h2:file:/app/data/aiagent;MODE=MySQL;DATABASE_TO_LOWER=TRUE`。该数据库已完成初始化，因此设置 `SPRING_SQL_INIT_MODE=never`。
+
+构建和自动化测试使用 Docker 内的 JDK 17 与 Maven。
+
+```bash
+docker build --target build -t ai-agent-platform:kb-maven .
+docker run --rm ai-agent-platform:kb-maven mvn -B test
+docker build -t ai-agent-platform:1.0.0 .
+docker compose -f docker-compose.yml -f docker-compose.local.yml up -d --no-deps ai-agent-platform
+```
+
+验收结果如下。
+
+| 检查项 | 结果 |
+| --- | --- |
+| Java 自动化测试 | 24 项通过，失败 0，错误 0 |
+| Vue 3 构建和 Java Docker 镜像 | 构建成功 |
+| 旧文档零切块恢复 | 原文恢复后生成 3 个切块，检索命中文档正文 |
+| GBK TXT 上传 | HTTP 上传返回 indexed=true，正文中文正常，验证后清理临时文档 |
+| 知识库工具 | OTA 模式下列表、检索、原文读取均可调用 |
+| 真实模型问答 | DeepSeek 基于原文返回兑换码和对应奖励，fallback=false，包含文档引用 |
+| SSE | 收到 meta、delta、reset、tool、done，最终回答与原文一致 |
+| 数据持久化 | 容器重新创建后原文档和索引仍存在 |
+| 服务入口 | /、/ui/ 返回前端 HTML，/actuator/health 为 UP，Python /health 为 UP |
+
+后续在本机更新镜像后，使用上述带本地覆盖文件的 Compose 命令启动，以加载已迁移的数据卷。仓库默认配置仍使用 H2 内存库，其他环境应按其数据库初始化状态配置持久化。
 
 ## 架构
 

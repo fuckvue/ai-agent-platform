@@ -38,6 +38,14 @@ class RuleBasedChatModelTest {
     }
 
     @Test
+    void otaCanListAndSearchUploadedDocuments() {
+        assertEquals("list_documents", model("ota")
+                .complete(messages("我刚才导入了一个文档"), Collections.emptyList()).getToolCalls().get(0).getName());
+        assertEquals("search_knowledge_base", model("ota")
+                .complete(messages("港服罗德岛兑换码"), Collections.emptyList()).getToolCalls().get(0).getName());
+    }
+
+    @Test
     void docDomainFallsBackToKnowledgeSearch() {
         LlmCompletion completion = model("doc")
                 .complete(messages("HashMap 的扩容机制"), Collections.emptyList());

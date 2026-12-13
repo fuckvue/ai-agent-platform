@@ -11,6 +11,10 @@ import org.springframework.stereotype.Component;
 
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.ByteBuffer;
+import java.nio.charset.Charset;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CodingErrorAction;
 import java.util.Locale;
 
 /**
@@ -63,8 +67,26 @@ public class DocumentTextExtractor {
             case "docx":
                 return clean(extractDocx(in));
             default:
-                return clean(new String(readAll(in), StandardCharsets.UTF_8));
+                return clean(decodeText(readAll(in)));
         }
+    }
+
+    private String decodeText(byte[] bytes) throws CharacterCodingException {
+        if (bytes.length >= 2 && ((bytes[0] == (byte) 0xFF && bytes[1] == (byte) 0xFE)
+                || (bytes[0] == (byte) 0xFE && bytes[1] == (byte) 0xFF))) {
+            return StandardCharsets.UTF_16.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        }
+        for (String encoding : new String[]{"UTF-8", "GB18030", "Big5"}) {
+            try {
+                return Charset.forName(encoding).newDecoder()
+                        .onMalformedInput(CodingErrorAction.REPORT)
+                        .onUnmappableCharacter(CodingErrorAction.REPORT)
+                        .decode(ByteBuffer.wrap(bytes)).toString();
+            } catch (CharacterCodingException e) {
+                // 尝试下一种常见中文文本编码。
+            }
+        }
+        throw new IllegalArgumentException("无法识别文本编码，请另存为 UTF-8 后上传");
     }
 
     private String extractPdf(InputStream in) throws Exception {

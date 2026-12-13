@@ -52,7 +52,7 @@ public class KnowledgeBaseService {
     }
 
     /**
-     * 上传并入库。解析成功后立刻重建索引（文档域下才真正生效）。
+     * 上传并入库。解析成功后立刻为当前租户建立文档索引。
      */
     @Transactional
     public Map<String, Object> upload(MultipartFile file) {
@@ -237,6 +237,7 @@ public class KnowledgeBaseService {
     }
 
     public List<Map<String, Object>> list() {
+        ragService.ensureUploadedDocumentIndex();
         // 切块数实时算：重建索引后 ai_kb_doc.chunk_count 不一定是当前值
         return jdbc.queryForList(
                 "SELECT d.id, d.name, d.file_type AS \"fileType\", d.size_bytes AS \"sizeBytes\", "

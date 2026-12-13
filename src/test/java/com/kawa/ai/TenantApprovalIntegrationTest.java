@@ -48,6 +48,7 @@ class TenantApprovalIntegrationTest {
     @Autowired ApprovalStore approvals;
     @Autowired KnowledgeBaseService kb;
     @Autowired RagService rag;
+    @Autowired com.kawa.ai.tool.ToolRegistry tools;
     @Autowired ObjectMapper mapper;
     @MockBean AuthStore users;
     @SpyBean ToolGovernor governor;
@@ -202,6 +203,70 @@ class TenantApprovalIntegrationTest {
             if (id > 0) kb.delete(id);
             TenantContext.clear();
             org.springframework.test.util.ReflectionTestUtils.setField(DomainRuntime.class, "current", "doc");
+        }
+    }
+
+    @Test void legacyDocumentsRecoverTheirIndexAndToolsWorkInOta() throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(DomainRuntime.class, "current", "ota");
+        TenantContext.set(A);
+        long id = -1;
+        try {
+            id = ((Number) kb.importText("游戏兑换资料.txt",
+                    "港服罗德岛测试兑换码 quartzlegacy2026，可在游戏设置兑换。".repeat(30), null).get("id")).longValue();
+            jdbc.update("DELETE FROM ai_rag_chunk WHERE doc_id=?", "kb:" + id);
+            jdbc.update("UPDATE ai_kb_doc SET chunk_count=0 WHERE id=?", id);
+            assertTrue(tools.find("list_documents").isPresent());
+            assertTrue(tools.find("read_document").isPresent());
+            assertTrue(tools.find("search_knowledge_base").isPresent());
+
+            TenantContext.set(B);
+            assertTrue(rag.searchUploadedDocuments("quartzlegacy2026", 5).isEmpty());
+            assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM ai_rag_chunk WHERE doc_id=?",
+                    Integer.class, "kb:" + id));
+            TenantContext.set(A);
+            long documentId = id;
+            assertTrue(kb.list().stream().anyMatch(doc -> ((Number) doc.get("id")).longValue() == documentId
+                    && ((Number) doc.get("chunkCount")).intValue() > 0));
+            assertFalse(rag.searchUploadedDocuments("quartzlegacy2026", 5).isEmpty());
+            assertTrue(rag.searchUploadedDocuments("quartzlegacy2026", 5).stream()
+                    .allMatch(hit -> hit.getChunk().getDocId().equals("kb:" + documentId)));
+            assertTrue(tools.invoke("search_knowledge_base", mapper.readTree("{\"query\":\"quartzlegacy2026\"}"))
+                    .getText().contains("quartzlegacy2026"));
+
+            jdbc.update("UPDATE ai_rag_chunk SET embed_model='obsolete' WHERE doc_id=?", "kb:" + id);
+            assertFalse(rag.searchUploadedDocuments("quartzlegacy2026", 5).isEmpty());
+        } finally {
+            TenantContext.set(A);
+            if (id > 0) kb.delete(id);
+        }
+    }
+
+    @Test void textUploadsDecodeChineseAndReturnDocumentCitationsInOta() throws Exception {
+        org.springframework.test.util.ReflectionTestUtils.setField(DomainRuntime.class, "current", "ota");
+        TenantContext.set(A);
+        String content = "事前讚好活動獎勵序號，港服罗德岛兑换码 quartzencoding，奖励补血剂八个。";
+        for (String encoding : new String[]{"UTF-8", "GB18030", "UTF-16"}) {
+            long id = -1;
+            try {
+                var file = new org.springframework.mock.web.MockMultipartFile("file", "兑换码.txt", "text/plain",
+                        content.getBytes(java.nio.charset.Charset.forName(encoding)));
+                id = ((Number) kb.upload(file).get("id")).longValue();
+                assertEquals(content, kb.read(id).get("content"));
+                assertFalse(rag.searchUploadedDocuments("quartzencoding", 5).isEmpty());
+                ToolOutcome outcome = tools.invoke("read_document", mapper.createObjectNode().put("docId", id));
+                assertEquals(1, outcome.getCitations().size());
+                assertEquals(id, outcome.getCitations().get(0).getSourceId());
+            } finally {
+                if (id > 0) kb.delete(id);
+            }
+        }
+    }
+
+    @Test void frontendNavigationResolvesToTheBuiltApplication() throws Exception {
+        String expected = new org.springframework.core.io.ClassPathResource("static/ui/index.html").exists()
+                ? "/ui/index.html" : "/ai/index.html";
+        for (String path : new String[]{"/", "/ui", "/ui/"}) {
+            mvc.perform(get(path)).andExpect(status().isOk()).andExpect(forwardedUrl(expected));
         }
     }
 
