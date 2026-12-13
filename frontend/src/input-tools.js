@@ -25,11 +25,11 @@ export function mountInputTools(host, input, options = {}) {
     '<input type="file" class="input-tool-file" accept="image/png,image/jpeg,image/webp" aria-label="选择截图" hidden></div>' +
     '<span class="input-tool-status" role="status" aria-live="polite"></span>'
   host.append(controls)
-  controls.querySelector('.input-tools-field').append(input)
+  if (options.inlineInput !== false) controls.querySelector('.input-tools-field').append(input)
   const addButton = controls.querySelector('.add-tool')
   const voiceButton = controls.querySelector('.voice-tool')
   const imageButton = controls.querySelector('.image-tool')
-  const fileInput = controls.querySelector('input')
+  const fileInput = controls.querySelector('.input-tool-file')
   const status = controls.querySelector('.input-tool-status')
 
   function notice(text, error = false) {
