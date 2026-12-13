@@ -1,6 +1,7 @@
-var vue = new Vue({
-    el: "#app",
-    data: {},
+var vue = Vue.createApp({
+    data: function () {
+        return {};
+    },
     methods: {
         search: function () {
             $('#bootstrap-table').bootstrapTable('selectPage', 1);
@@ -20,12 +21,7 @@ var vue = new Vue({
                 paginationPreText: "上一页",
                 paginationNextText: "下一页",
                 paginationLastText: "末页",
-                responseHandler: function (data) {
-                    return {
-                        total: data.data.total,
-                        rows: data.data.records
-                    };
-                },
+                responseHandler: adminTableResponse,
                 queryParams: function (data) {
                     return {
                         current: data.limit ? (data.offset / data.limit + 1) : 1,
@@ -71,4 +67,4 @@ var vue = new Vue({
     mounted: function () {
         this.init();
     }
-});
+}).mount("#app");

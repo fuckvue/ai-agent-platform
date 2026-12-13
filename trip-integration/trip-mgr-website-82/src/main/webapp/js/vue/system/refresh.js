@@ -1,8 +1,9 @@
-var vue = new Vue({
-    el: "#app",
-    data: {
-        items: [],
-        checkedAt: ""
+var vue = Vue.createApp({
+    data: function () {
+        return {
+            items: [],
+            checkedAt: ""
+        };
     },
     computed: {
         okCount: function () {
@@ -52,4 +53,4 @@ var vue = new Vue({
         ];
         this.checkAll();
     }
-});
+}).mount("#app");

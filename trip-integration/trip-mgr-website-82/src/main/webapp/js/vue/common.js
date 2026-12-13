@@ -1,33 +1,6 @@
-//api ip与端口
-var serverUrlMap = {
-    //1原来配置
-    // member : "http://localhost:8081",
-    // article : "http://localhost:8082",
-    // data : "http://localhost:8083",
-    // comment : "http://localhost:8084",
-    // search : "http://localhost:8085",
-    // gateway : "http://localhost:9999"
-
-    //2部署到本地
-    member: "http://localhost:8010",
-    article: "http://localhost:8020",
-    data: "http://localhost:8030",
-    comment: "http://localhost:8040",
-    search: "http://localhost:8050",
-    gateway: "http://localhost:9999"
-
-    //3部署到服务器
-    // member : "http://192.168.15.144:8010",
-    // article : "http://192.168.15.144:8020",
-    // data : "http://192.168.15.144:8030",
-    // comment : "http://192.168.15.144:8040",
-    // search : "http://192.168.15.144:8050",
-    // gateway : "http://192.168.15.144:9999"
-}
-
+// 所有后台请求统一经过网关，跟随当前部署主机。
 function getServiceUrl(service) {
-    //return serverUrlMap[service]
-    return serverUrlMap["gateway"] + "/" + service
+    return AdminSession.gateway + '/' + service;
 }
 
 
@@ -39,6 +12,7 @@ function ajaxRequest(server, url, type, param, success, fail) {
         url: url,
         data: param,
         dataType: 'json',
+        timeout: 10000,
         beforeSend: function (xhr) {
             xhr.setRequestHeader("token", (function () { var m = document.cookie.match(/(^|;\s*)token=([^;]*)/); return m ? decodeURIComponent(m[2]) : "token"; })());
         },
@@ -93,18 +67,10 @@ function ajaxPost(server, url, params, success, fail) {
 
 //获取url上的请求参数
 function getParams() {
-    //获取问号及问号后面的内容
-    var url = window.location.search;
-    var params = new Object();
-    if (url.indexOf("?") != -1) {
-        //截取问号后面的内容,再使用&分割多个属性
-        var arr = url.substr(1).split("&");
-        for (var i = 0; i < arr.length; i++) {
-            //使用=分割为keyvalue
-            var keyValue = arr[i].split("=");
-            params[keyValue[0]] = keyValue[1];
-        }
-    }
+    var params = {};
+    new URLSearchParams(window.location.search).forEach(function (value, key) {
+        params[key] = value;
+    });
     return params;
 }
 
@@ -192,4 +158,18 @@ function tooltip(value) {
     }
     return _value;
 
+}
+
+// Bootstrap Table expects a page object even when the service returns an error.
+function adminTableResponse(response) {
+    if (!response || response.code !== 200 || !response.data) {
+        if (response && response.code !== 401 && response.code !== 505) {
+            layer.msg(response.msg || '列表加载失败，请稍后重试', {icon: 2});
+        }
+        return {total: 0, rows: []};
+    }
+    return {
+        total: response.data.total || 0,
+        rows: response.data.records || []
+    };
 }

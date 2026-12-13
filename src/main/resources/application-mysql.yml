@@ -1,4 +1,4 @@
-﻿# =====================================================================
+# =====================================================================
 # MySQL 持久化 profile：--spring.profiles.active=mysql
 # 数据库：ai_knowlege（本地 MySQL 8）
 # 作用：知识库、会话、审批、反馈都落盘，重启不丢
@@ -8,7 +8,7 @@ spring:
     url: jdbc:mysql://${DB_HOST:127.0.0.1}:${DB_PORT:3306}/${DB_NAME:ai_knowlege}?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
     driver-class-name: com.mysql.cj.jdbc.Driver
     username: ${DB_USER:root}
-    password: ${DB_PASSWORD:zjd123456}
+    password: ${DB_PASSWORD:-change-me-local}
   sql:
     init:
       mode: always
