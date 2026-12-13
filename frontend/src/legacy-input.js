@@ -3,7 +3,7 @@ import { mountInputTools } from './input-tools.js'
 
 const input = document.getElementById('input')
 const send = document.getElementById('send')
-const host = document.querySelector('.composer-bar')
+const host = document.querySelector('.composer-inner')
 if (input && host && send) {
   const tools = mountInputTools(host, input, {
     isDisabled: () => send.disabled,

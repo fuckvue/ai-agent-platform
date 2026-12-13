@@ -15,14 +15,20 @@ export function mountInputTools(host, input, options = {}) {
 
   const controls = document.createElement('div')
   controls.className = 'input-tools'
-  controls.innerHTML = '<div class="input-tools-buttons"><button type="button" class="input-tool voice-tool" aria-pressed="false">语音输入</button>' +
-    '<button type="button" class="input-tool image-tool" title="上传、粘贴或拖入图片，发送给视觉模型问答">图片问答</button>' +
+  controls.innerHTML = '<div class="input-tools-bar"><button type="button" class="input-tool add-tool" aria-label="添加图片" title="上传图片">' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>' +
+    '<div class="input-tools-field"></div><div class="input-tools-buttons">' +
+    '<button type="button" class="input-tool voice-tool" aria-label="语音输入" title="语音输入" aria-pressed="false">' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"/></svg></button>' +
+    '<button type="button" class="input-tool image-tool" aria-label="截图识别" title="上传截图并识别内容">' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4H5a1 1 0 0 0-1 1v3m12-4h3a1 1 0 0 1 1 1v3M8 20H5a1 1 0 0 1-1-1v-3m12 4h3a1 1 0 0 0 1-1v-3"/><circle cx="12" cy="12" r="4"/><circle cx="18.5" cy="5.5" r=".7"/></svg></button></div>' +
     '<input type="file" class="input-tool-file" accept="image/png,image/jpeg,image/webp" aria-label="选择截图" hidden></div>' +
     '<span class="input-tool-status" role="status" aria-live="polite"></span>'
   host.append(controls)
+  controls.querySelector('.input-tools-field').append(input)
+  const addButton = controls.querySelector('.add-tool')
   const voiceButton = controls.querySelector('.voice-tool')
   const imageButton = controls.querySelector('.image-tool')
-  imageButton.textContent = options.imageLabel || '图片问答'
   const fileInput = controls.querySelector('input')
   const status = controls.querySelector('.input-tool-status')
 
@@ -34,9 +40,12 @@ export function mountInputTools(host, input, options = {}) {
 
   function refresh() {
     if (destroyed) return
-    voiceButton.textContent = stopping ? '正在结束…' : recording ? '结束录音' : '语音输入'
+    const voiceLabel = stopping ? '正在结束录音' : recording ? '结束录音' : '语音输入'
+    voiceButton.setAttribute('aria-label', voiceLabel)
+    voiceButton.title = voiceLabel
     voiceButton.setAttribute('aria-pressed', String(recording))
     voiceButton.disabled = stopping || busy || Boolean(options.isDisabled?.())
+    addButton.disabled = disabled()
     imageButton.disabled = disabled()
     input.readOnly = recording || busy
     options.onBusyChange?.(recording || busy)
@@ -44,8 +53,8 @@ export function mountInputTools(host, input, options = {}) {
 
   function appendText(text) {
     if (destroyed) return
-    const start = input.selectionStart ?? input.value.length
-    const end = input.selectionEnd ?? input.value.length
+    const start = options.replaceText ? 0 : (input.selectionStart ?? input.value.length)
+    const end = options.replaceText ? input.value.length : (input.selectionEnd ?? input.value.length)
     const prefix = input.value.slice(0, start)
     const suffix = input.value.slice(end)
     const separator = prefix && !/\s$/.test(prefix) ? '\n' : ''
@@ -54,7 +63,6 @@ export function mountInputTools(host, input, options = {}) {
     input.setSelectionRange(start + inserted.length, start + inserted.length)
     input.dispatchEvent(new Event('input', { bubbles: true }))
     input.focus()
-    options.onTextReady?.(text.trim())
   }
 
   function releaseMicrophone() {
@@ -67,6 +75,7 @@ export function mountInputTools(host, input, options = {}) {
     busy = true
     refresh()
     notice('正在识别语音…')
+    let recognizedText = ''
     try {
       const form = new FormData()
       const extension = blob.type.includes('mp4') ? 'm4a' : blob.type.includes('ogg') ? 'ogg' : 'webm'
@@ -78,14 +87,16 @@ export function mountInputTools(host, input, options = {}) {
       const result = await response.json()
       if (!response.ok || result.code !== 200) throw new Error(result.msg || '语音识别失败，请重试')
       if (!result.data?.text?.trim()) throw new Error('没有识别到语音，请靠近麦克风重试')
-      appendText(result.data.text)
-      notice('语音已转为文字，可编辑后发送')
+      recognizedText = result.data.text.trim()
+      appendText(recognizedText)
+      notice(options.onTextReady ? '语音识别完成，正在搜索…' : '语音已转为文字，可编辑后发送')
     } catch (error) {
       notice(error.message || '语音识别服务连接失败', true)
     } finally {
       busy = false
       refresh()
     }
+    if (recognizedText) options.onTextReady?.(recognizedText)
   }
 
   async function startServerSpeech() {
@@ -130,7 +141,7 @@ export function mountInputTools(host, input, options = {}) {
     recognition.lang = 'zh-CN'
     recognition.continuous = true
     recognition.interimResults = true
-    const base = input.value
+    const base = options.replaceText ? '' : input.value
     let finalText = ''
     recognition.onresult = event => {
       if (destroyed) return
@@ -159,7 +170,7 @@ export function mountInputTools(host, input, options = {}) {
       stopping = false
       refresh()
       if (!status.classList.contains('error')) {
-        notice('语音输入已结束，可编辑后发送')
+        notice(options.onTextReady ? '语音识别完成，正在搜索…' : '语音输入已结束，可编辑后发送')
         if (finalText.trim()) options.onTextReady?.(input.value.trim())
       }
     }
@@ -190,7 +201,7 @@ export function mountInputTools(host, input, options = {}) {
     if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) { notice('请选择 PNG、JPG 或 WebP 图片', true); return }
     if (!file.size || file.size > 10 * 1024 * 1024) { notice('图片大小须在 10 MB 以内', true); return }
     options.onImageSelected?.(file)
-    notice('图片已添加，发送后将由视觉模型识别并回答')
+    notice(options.imageSelectedNotice || '图片已添加，发送后将由视觉模型识别并回答')
   }
 
   const onVoice = () => {
@@ -215,6 +226,7 @@ export function mountInputTools(host, input, options = {}) {
     event.preventDefault()
     acceptImage(event.dataTransfer.files[0])
   }
+  addButton.addEventListener('click', onPick)
   voiceButton.addEventListener('click', onVoice)
   imageButton.addEventListener('click', onPick)
   fileInput.addEventListener('change', onFile)

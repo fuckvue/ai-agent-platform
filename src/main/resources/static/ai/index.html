@@ -1015,7 +1015,7 @@ if (!sessionId) {
         setSidebar(false);
         input.value = '';
         addUser(text || '请识别并回答这张图片', imageDataUrl);
-        document.querySelector('.composer-bar .image-attachment')?.remove();
+        document.querySelector('.composer-inner .image-attachment')?.remove();
         if (window.aiPendingImagePreview) URL.revokeObjectURL(window.aiPendingImagePreview);
         window.aiPendingImagePreview = null;
         const typing = '<span class="typing"><i></i><i></i><i></i></span>';
