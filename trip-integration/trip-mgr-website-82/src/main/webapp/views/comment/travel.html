@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml">
+<html lang="zh-CN">
 <head>
     <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
     <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
@@ -14,18 +14,24 @@
     <script src="/assets/js/bootstrap-table/locale/bootstrap-table-zh-CN.js"></script>
     <script src="/js/H-ui.js" type="text/javascript"></script>
     <script src="/js/H-ui.admin.js" type="text/javascript"></script>
-    <script src="/assets/layer/layer.js" type="text/javascript"></script>
+    <script src="/assets/layui/layui.js"></script>
+        <script src="/js/admin-session.js"></script>
+        <script src="/js/admin-content.js"></script>
     <script src="/assets/js/jquery-form/jquery.form.js"></script>
     <title>游记评论</title>
     <style>
         [v-cloak] { display: none; }
         .cm-content { text-align: left; word-break: break-all; }
     </style>
-    <script src="/js/vue/vue.min.js"></script>
+    <script src="/js/vue/vue.global.prod.js"></script>
     <script src="/js/vue/common.js"></script>
-</head>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="stylesheet" href="/assets/layui/css/layui.css">
+        <link rel="stylesheet" href="/css/admin-content.css">
+    </head>
 
-<body>
+<body class="admin-content">
+        <header class="content-heading"><h1>游记评论</h1></header>
 <div class="page-content clearfix" id="app" v-cloak>
     <div id="Member_Ratings">
         <div class="d_Confirm_Order_style">
@@ -33,11 +39,11 @@
                 <ul class="search_content clearfix">
                     <li>
                         <label class="l_f">评论内容</label>
-                        <input class="text_add" id="keyword" name="keyword" placeholder="输入评论关键字"
+                        <input class="text_add layui-input" id="keyword" name="keyword" placeholder="输入评论关键字"
                                style="width:400px" type="text"/>
                     </li>
                     <li style="width:90px;">
-                        <button @click="search" class="btn_search" type="button"><i class="icon-search"></i>查询
+                        <button @click="search" class="btn_search layui-btn" type="button"><i class="icon-search"></i>查询
                         </button>
                     </li>
                 </ul>

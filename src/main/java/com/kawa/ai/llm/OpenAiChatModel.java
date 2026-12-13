@@ -103,7 +103,15 @@ public class OpenAiChatModel implements ChatModel {
     private ObjectNode toJson(LlmMessage m) {
         ObjectNode n = mapper.createObjectNode();
         n.put("role", m.getRole());
-        if (m.getContent() != null) {
+        if (m.getImageUrl() != null) {
+            ArrayNode parts = n.putArray("content");
+            ObjectNode text = parts.addObject();
+            text.put("type", "text");
+            text.put("text", m.getContent() == null ? "请识别图片内容并回答用户问题。" : m.getContent());
+            ObjectNode image = parts.addObject();
+            image.put("type", "image_url");
+            image.putObject("image_url").put("url", m.getImageUrl());
+        } else if (m.getContent() != null) {
             n.put("content", m.getContent());
         }
         if (m.getToolCalls() != null && !m.getToolCalls().isEmpty()) {

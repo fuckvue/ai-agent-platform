@@ -23,7 +23,7 @@ public class KbListTool implements AgentTool {
 
     @Override
     public String domain() {
-        return "doc";
+        return "*";
     }
 
     @Override

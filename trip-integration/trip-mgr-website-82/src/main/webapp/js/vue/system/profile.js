@@ -1,13 +1,14 @@
-var vue = new Vue({
-    el: "#app",
-    data: {
-        origin: {},          // 服务端当前值（撤销时还原到这里）
-        form: {},            // 正在编辑的值
-        pwd: {old: '', new: '', confirm: ''},
-        avatars: [],
-        users: [],
-        newUser: {phone: '', nickname: '', password: '1111', level: 11},
-        defaultAvatar: "/images/default/1f178a82b9014a906c391118a1773912b31bee14.png"
+var vue = Vue.createApp({
+    data: function () {
+        return {
+            origin: {},          // 服务端当前值（撤销时还原到这里）
+            form: {},            // 正在编辑的值
+            pwd: {old: '', new: '', confirm: ''},
+            avatars: [],
+            users: [],
+            newUser: {phone: '', nickname: '', password: '1111', level: 11},
+            defaultAvatar: "/images/default/1f178a82b9014a906c391118a1773912b31bee14.png"
+        };
     },
     computed: {
         // 头像地址兜底：库里可能是 /images/default.jpg 这种不存在的路径
@@ -71,9 +72,8 @@ var vue = new Vue({
                 // 保存成功后把服务端值同步过来，撤销点就回到这里
                 vue.origin = JSON.parse(JSON.stringify(vue.form));
                 layer.msg('保存成功');
-                try {
-                    Cookies.set('user', JSON.stringify(vue.form), {expires: 1, path: '/'});
-                } catch (e) {}
+                AdminSession.saveUser(vue.form);
+                window.top.dispatchEvent(new CustomEvent('admin-profile-updated'));
             });
         },
         changePwd: function () {
@@ -153,4 +153,4 @@ var vue = new Vue({
         ];
         this.loadProfile();
     }
-});
+}).mount("#app");

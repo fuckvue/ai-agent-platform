@@ -25,6 +25,7 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedMethods("GET", "POST", "OPTIONS")
                 .allowedHeaders("*")
                 .maxAge(3600);
+        registry.addMapping("/ui/**").allowedOrigins(allowedOrigins.split(",")).allowedMethods("GET", "OPTIONS");
         registry.addMapping("/mcp")
                 .allowedOrigins(allowedOrigins.split(","))
                 .allowedMethods("GET", "POST", "DELETE", "OPTIONS")
@@ -38,6 +39,8 @@ public class WebConfig implements WebMvcConfigurer {
                 ? "forward:/ui/index.html"
                 : "forward:/ai/index.html";
         registry.addViewController("/").setViewName(homePage);
+        registry.addViewController("/ui").setViewName(homePage);
+        registry.addViewController("/ui/").setViewName(homePage);
         registry.addViewController("/ai").setViewName("forward:/ai/index.html");
         registry.addViewController("/ai/").setViewName("forward:/ai/index.html");
     }

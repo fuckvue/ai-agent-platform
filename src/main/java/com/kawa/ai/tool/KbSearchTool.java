@@ -24,7 +24,7 @@ public class KbSearchTool implements AgentTool {
 
     @Override
     public String domain() {
-        return "doc";
+        return "*";
     }
 
     @Override
@@ -51,7 +51,7 @@ public class KbSearchTool implements AgentTool {
         String query = args.path("query").asText("").trim();
         int topK = Math.min(Math.max(args.path("topK").asInt(6), 1), 12);
 
-        List<Hit> hits = ragService.search(query, topK);
+        List<Hit> hits = ragService.searchUploadedDocuments(query, topK);
         ObjectNode root = Json.MAPPER.createObjectNode();
         root.put("tool", name());
         root.put("query", query);

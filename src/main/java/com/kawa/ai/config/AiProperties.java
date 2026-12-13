@@ -31,6 +31,12 @@ public class AiProperties {
     /** 大模型配置 */
     private Llm llm = new Llm();
 
+    /** 图片问答使用的 OpenAI 兼容视觉模型，与文本模型分开配置。 */
+    private Vision vision = new Vision();
+
+    /** 可选的 OpenAI 兼容语音转写服务。 */
+    private Speech speech = new Speech();
+
     /** 向量化配置（默认用本地哈希向量，不依赖外网） */
     private Embedding embedding = new Embedding();
 
@@ -107,6 +113,14 @@ public class AiProperties {
                     + "4. 回答用中文，先给结论，再给 2~5 条要点，最后用「参考」列出引用到的攻略标题。\n"
                     + "如果工具没有检索到内容，直接说明「知识库里没有找到」，不要瞎猜。";
         }
+    }
+
+    @Data
+    public static class Vision extends Llm {
+        private String baseUrl = "";
+        private String apiKey = "";
+        private String model = "";
+        private int maxTokens = 1200;
     }
 
     @Data
@@ -211,6 +225,13 @@ public class AiProperties {
         private boolean guardOutput = true;
         private boolean planFirst = true;
         private int planSteps = 3;
+    }
+
+    @Data
+    public static class Speech {
+        private String baseUrl = "";
+        private String apiKey = "";
+        private String model = "whisper-1";
     }
 
     @Data

@@ -19,6 +19,8 @@ public class LlmMessage {
     /** system / user / assistant / tool */
     private String role;
     private String content;
+    /** 可选 data URL 图片，不持久化到会话历史。 */
+    private String imageUrl;
     /** role=tool 时回填，对应 tool_calls 里的 id */
     private String toolCallId;
     /** role=tool 时可带工具名 */

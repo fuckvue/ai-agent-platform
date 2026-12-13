@@ -1,95 +1,62 @@
-<!DOCTYPE html>
-<html xmlns="http://www.w3.org/1999/xhtml">
-<head>
-    <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
-    <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
-    <link href="/css/style.css" rel="stylesheet"/>
-    <script src="/assets/js/jquery.min.js"></script>
-    <title>马蜂窝管理系统 - 登录</title>
-    <style>
-        body { background: #f2f5f7; font-family: "Microsoft YaHei", Arial, sans-serif; }
-        .lg-box {
-            width: 360px; margin: 110px auto 0; background: #fff; border-radius: 8px;
-            box-shadow: 0 8px 30px rgba(0, 0, 0, .08); padding: 30px 28px 24px;
-        }
-        .lg-title { font-size: 20px; font-weight: 600; color: #333; text-align: center; margin-bottom: 6px; }
-        .lg-sub { font-size: 12px; color: #999; text-align: center; margin-bottom: 22px; }
-        .lg-input {
-            width: 100%; box-sizing: border-box; height: 38px; padding: 0 12px; margin-bottom: 12px;
-            border: 1px solid #dfe3e6; border-radius: 6px; font-size: 14px; outline: none;
-        }
-        .lg-input:focus { border-color: #ff9d00; }
-        .lg-btn {
-            width: 100%; height: 38px; border: none; border-radius: 6px; background: #ff9d00;
-            color: #fff; font-size: 15px; cursor: pointer; margin-top: 4px;
-        }
-        .lg-btn:disabled { background: #f5c86e; cursor: default; }
-        .lg-msg { color: #d9534f; font-size: 12px; height: 18px; text-align: center; margin-top: 10px; }
-        .lg-tip { font-size: 12px; color: #aaa; text-align: center; margin-top: 14px; line-height: 1.8; }
-    </style>
-</head>
-<body>
-<div class="lg-box">
-    <div class="lg-title">马蜂窝后台管理</div>
-    <div class="lg-sub">用运营端账号登录（账号来自用户库 user_info）</div>
-    <input class="lg-input" id="username" placeholder="手机号 / 用户名" autocomplete="username"/>
-    <input class="lg-input" id="password" type="password" placeholder="密码" autocomplete="current-password"/>
-    <button class="lg-btn" id="loginBtn">登 录</button>
-    <div class="lg-msg" id="msg"></div>
-    <div class="lg-tip">管理员（level ≥ 1000）可见用户管理<br/>运营（level ≥ 11）可审核/评论/增删内容</div>
-</div>
-<script>
-    var GATEWAY = 'http://localhost:9999';
-
-    // 不依赖第三方库，直接写 cookie
-    function setCookie(name, value, days) {
-        var d = new Date();
-        d.setTime(d.getTime() + days * 24 * 3600 * 1000);
-        document.cookie = name + '=' + encodeURIComponent(value) + ';path=/;expires=' + d.toUTCString();
-    }
-
-    function getCookie(name) {
-        var m = document.cookie.match(new RegExp('(^|;\\s*)' + name + '=([^;]*)'));
-        return m ? decodeURIComponent(m[2]) : '';
-    }
-
-    function doLogin() {
-        var u = $('#username').val().trim();
-        var p = $('#password').val();
-        var msg = $('#msg');
-        msg.text('');
-        if (!u || !p) { msg.text('请输入账号和密码'); return; }
-
-        $('#loginBtn').prop('disabled', true);
-        $.ajax({
-            url: GATEWAY + '/users/user/login',
-            type: 'POST',
-            data: {username: u, password: p},
-            dataType: 'json',
-            timeout: 8000,
-            success: function (d) {
-                $('#loginBtn').prop('disabled', false);
-                if (!d || d.code !== 200 || !d.data || !d.data.token) {
-                    msg.text((d && d.msg) || '账号或密码错误');
-                    return;
-                }
-                setCookie('token', d.data.token, 1);
-                setCookie('user', JSON.stringify(d.data.user || {}), 1);
-                location.href = '/index.html';
-            },
-            error: function () {
-                $('#loginBtn').prop('disabled', false);
-                msg.text('服务器离线，请先去 Docker 启动服务（docker compose up -d）');
-            }
-        });
-    }
-
-    $(function () {
-        $('#loginBtn').on('click', doLogin);
-        $('#password').on('keydown', function (e) { if (e.key === 'Enter') doLogin(); });
-        var t = getCookie('token');
-        if (t && t !== 'token') { location.href = '/index.html'; }
-    });
-</script>
-</body>
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>登录 · 旅行运营中心</title>
+    <link rel="stylesheet" href="/assets/layui/css/layui.css" />
+    <link rel="stylesheet" href="/css/admin.css" />
+    <script src="/js/admin-session.js" defer></script>
+    <script src="/js/admin-login.js" defer></script>
+  </head>
+  <body class="login-page">
+    <section class="login-art">
+      <a class="admin-brand" href="/login.html"
+        ><span class="brand-symbol"
+          ><i class="layui-icon layui-icon-location"></i></span
+        ><span class="brand-name">马蜂窝<small>运营管理中心</small></span></a
+      >
+      <div class="login-art-copy">
+        <p class="eyebrow">探索世界 · 连接美好</p>
+        <h1>让旅行的美好<br />从这里开始。</h1>
+        <p>
+          管理目的地与旅行内容，发现每一份灵感的价值，为旅行者创造值得期待的下一程。
+        </p>
+      </div>
+      <div class="login-art-footer">马蜂窝 · 内容运营工作空间</div>
+    </section>
+    <main class="login-panel">
+      <form class="login-form layui-form" id="loginForm">
+        <h2>欢迎回来</h2>
+        <p class="login-intro">登录账号，开始今天的运营工作</p>
+        <label class="layui-form-label" for="username">账号</label
+        ><input
+          class="layui-input"
+          id="username"
+          name="username"
+          placeholder="请输入手机号或用户名"
+          autocomplete="username"
+          required
+          maxlength="100"
+        /><label class="layui-form-label" for="password">密码</label
+        ><input
+          class="layui-input"
+          id="password"
+          name="password"
+          type="password"
+          placeholder="请输入登录密码"
+          autocomplete="current-password"
+          required
+        />
+        <div class="login-error" id="msg" role="alert" aria-live="polite"></div>
+        <button class="layui-btn" id="loginBtn" type="submit">登录</button>
+        <p class="login-note">
+          账号权限由管理员分配。运营账号可管理内容与评论，管理员可管理广告、系统与用户。
+        </p>
+        <a class="login-back" id="websiteLink" href="/"
+          ><i class="layui-icon layui-icon-left"></i>返回旅行网站</a
+        >
+      </form>
+    </main>
+  </body>
 </html>

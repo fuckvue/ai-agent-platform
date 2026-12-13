@@ -1,6 +1,5 @@
-<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
-        "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
-<html xmlns="http://www.w3.org/1999/xhtml" xmlns="http://www.w3.org/1999/html">
+<!DOCTYPE html>
+<html lang="zh-CN">
     <head>
         <meta content="text/html; charset=utf-8" http-equiv="Content-Type"/>
         <link href="/assets/css/bootstrap.min.css" rel="stylesheet"/>
@@ -8,32 +7,11 @@
         <link href="/assets/css/codemirror.css" rel="stylesheet">
         <link href="/assets/css/ace.min.css" rel="stylesheet"/>
         <link href="/assets/css/font-awesome.min.css" rel="stylesheet"/>
-        <!--[if IE 7]>
-        <link rel="stylesheet" href="/assets/css/font-awesome-ie7.min.css"/>
-        <![endif]-->
-        <!--[if lte IE 8]>
-        <link rel="stylesheet" href="/assets/css/ace-ie.min.css"/>
-        <![endif]-->
+
         <script src="/assets/js/jquery.min.js"></script>
-        <!-- <![endif]-->
-        <!--[if IE]>
-        <![endif]-->
-        <!--[if !IE]> -->
-        <script type="text/javascript">
-            window.jQuery || document.write("&lt;script src='/assets/js/jquery-2.0.3.min.js'>" + "&lt;" + "/script>");
-        </script>
-        <!-- <![endif]-->
-        <!--[if IE]>
-        <script type="text/javascript">
-            window.jQuery || document.write("<script src='/assets/js/jquery-1.10.2.min.js'>" + "<" + "/script>");
-        </script>
-        <![endif]-->
-        <script type="text/javascript">
-            if ("ontouchend" in document) document.write("&lt;script src='/assets/js/jquery.mobile.custom.min.js'>" + "&lt;" + "/script>");
-        </script>
         <script src="/assets/js/bootstrap.min.js"></script>
         <script src="/assets/js/typeahead-bs2.min.js"></script>
-        <!-- page specific plugin scripts -->
+
         <link href="/assets/js/bootstrap-table/bootstrap-table.min.css" rel="stylesheet">
         <script src="/assets/js/bootstrap-table/bootstrap-table.min.js"></script>
         <script src="/assets/js/bootstrap-table/locale/bootstrap-table-zh-CN.js"></script>
@@ -41,21 +19,27 @@
 
         <script src="/js/H-ui.js" type="text/javascript"></script>
         <script src="/js/H-ui.admin.js" type="text/javascript"></script>
-        <script src="/assets/layer/layer.js" type="text/javascript"></script>
-        <script src="/assets/laydate/laydate.js" type="text/javascript"></script>
+        <script src="/assets/layui/layui.js"></script>
+        <script src="/js/admin-session.js"></script>
+        <script src="/js/admin-content.js"></script>
+
         <script src="/assets/js/jquery-form/jquery.form.js"></script>
 
-        <title>游记列表</title>
+        <title>游记审核</title>
         <style> [v-cloak] {
             display: none;
         }</style>
-        <script src="/js/vue/vue.min.js"></script>
+        <script src="/js/vue/vue.global.prod.js"></script>
         <script src="/js/vue/common.js"></script>
 
 
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="stylesheet" href="/assets/layui/css/layui.css">
+        <link rel="stylesheet" href="/css/admin-content.css">
     </head>
 
-    <body>
+    <body class="admin-content">
+        <header class="content-heading"><h1>游记审核</h1></header>
         <div class="page-content clearfix" id="app" v-cloak>
             <div id="Member_Ratings">
                 <div class="d_Confirm_Order_style">
@@ -64,13 +48,13 @@
                         <ul class="search_content clearfix">
                             <li>
                                 <label class="l_f">游记名称</label>
-                                <input class="text_add" id="keyword" name="keyword" placeholder="输入游记名称"
+                                <input class="text_add layui-input" id="keyword" name="keyword" placeholder="输入游记名称"
                                        style=" width:400px"
                                        type="text"/>
                             </li>
 
                             <li style="width:90px;">
-                                <button @click="search" class="btn_search" type="button"><i class="icon-search"></i>查询
+                                <button @click="search" class="btn_search layui-btn" type="button"><i class="icon-search"></i>查询
                                 </button>
                             </li>
 
@@ -103,13 +87,11 @@
             </div>
 
 
-            <!--show明细--->
+
             <div class="add_menber" id="showModal" style="display:none">
-                <div class="page-content">
-                    <div style="white-space: pre-wrap; overflow-wrap: anywhere" v-text="content"></div>
-                    <img v-for="(image, index) in previewImages" :key="index" :src="image.url" :alt="image.alt"
-                         loading="lazy" style="display: block; max-width: 100%; margin-top: 8px">
-                </div>
+                <ul class=" page-content" v-html="content">
+
+                </ul>
             </div>
 
             <div class="add_menber" id="auditModal" style="display:none">
@@ -117,7 +99,7 @@
                     <li>
                         <label class="label_name">审核状态：</label>
                         <span class="add_name">
-                     <select class="text_add" id="status" style="width:165px;margin-left: 10px;">
+                     <select class="text_add layui-select" id="status" style="width:165px;margin-left: 10px;">
                          <option value="2">通过</option>
                          <option value="3">拒绝</option>
                      </select>

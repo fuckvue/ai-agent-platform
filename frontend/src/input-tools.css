@@ -1,0 +1,21 @@
+.input-tools{display:block;width:100%;margin:0;font:12px/1.5 "Microsoft YaHei",system-ui,sans-serif}
+.input-tools-bar{display:flex;align-items:center;gap:13px;min-height:62px;padding:8px 14px;background:#fff;border:1px solid #e3e7e3;border-radius:999px;box-shadow:0 3px 12px rgba(25,38,29,.14);transition:border-color .16s,box-shadow .16s}
+.input-tools-bar:focus-within{border-color:#c6d0c8;box-shadow:0 3px 14px rgba(25,38,29,.17)}
+.input-tools-field{flex:1;min-width:0;display:flex;align-items:center}
+.input-tools-field textarea{display:block;width:100%;min-width:0;min-height:38px;max-height:150px;resize:vertical;border:0!important;outline:0!important;box-shadow:none!important;border-radius:0!important;padding:9px 0!important;background:transparent!important;color:inherit;font-family:inherit;font-size:14px;line-height:1.5}
+.input-tools-field textarea:focus{border:0!important;box-shadow:none!important}
+.input-tools-buttons{display:flex;align-items:center;gap:12px;flex-shrink:0}
+.input-tool{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:transparent;color:#252925;cursor:pointer;transition:background .15s,color .15s}
+.input-tool svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+.input-tool:hover:enabled{background:#f0f2f0;color:#315f43}
+.input-tool:focus-visible{outline:2px solid #368352;outline-offset:2px}
+.input-tool:disabled{opacity:.45;cursor:not-allowed}
+.input-tool[aria-pressed="true"]{color:#b23a37;background:#fff0f0}
+.add-tool svg{width:24px;height:24px;stroke-width:2.4}
+.input-tool-status{display:block;min-height:0;padding:0 14px;color:#708078;overflow-wrap:anywhere}
+.input-tool-status:not(:empty){padding-top:7px}
+.input-tool-status.error{color:#b23a37}
+.composer-inner:has(.input-tools){display:block}
+.composer-inner:has(.input-tools)>.input-tools{width:100%}
+.composer-inner:has(.input-tools)>.image-attachment{margin-top:8px}
+.image-attachment{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;padding:8px;border:1px solid #dce6df;border-radius:12px;margin-bottom:8px;background:#fff}.image-attachment img{width:58px;height:54px;object-fit:contain}.image-attachment button{margin-left:auto;border:0;background:transparent;font-size:22px;cursor:pointer}.message-image{display:block;max-width:100%;max-height:280px;object-fit:contain;margin-bottom:10px;border-radius:8px}

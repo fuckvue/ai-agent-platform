@@ -9,6 +9,10 @@ var vue = new Vue({
         stBanner: {}
     },
     methods: {
+        imgOnError: function (event) {
+            event.target.onerror = null;
+            event.target.src = '/images/nopic2.jpg';
+        },
         searchClick: function () {
             var type = $(".tab-selected").data("index");
             var keyword = $("#keyword").val();

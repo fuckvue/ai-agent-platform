@@ -71,6 +71,11 @@ public class RuleBasedChatModel implements ChatModel {
             q = "ota".equals(domain) ? "OTA 升级失败" : "文档内容";
         }
 
+        if (containsAny(q, "有哪些文档", "导入了", "上传了", "文档列表", "知识库有什么")) {
+            calls.add(call("list_documents", "{}"));
+            return calls;
+        }
+
         if ("ota".equals(domain)) {
             Matcher fc = FAULT_CODE.matcher(q);
             Matcher vin = VIN.matcher(q.toUpperCase());
@@ -87,6 +92,7 @@ public class RuleBasedChatModel implements ChatModel {
                 calls.add(call("ota_overview", "{}"));
             }
             if (calls.isEmpty()) {
+                calls.add(call("search_knowledge_base", "{\"query\":" + quote(q) + ",\"topK\":5}"));
                 calls.add(call("search_ota_knowledge", "{\"query\":" + quote(q) + ",\"topK\":5}"));
             }
             return calls;
