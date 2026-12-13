@@ -25,6 +25,7 @@ public class WebConfig implements WebMvcConfigurer {
                 .allowedMethods("GET", "POST", "OPTIONS")
                 .allowedHeaders("*")
                 .maxAge(3600);
+        registry.addMapping("/ui/**").allowedOrigins(allowedOrigins.split(",")).allowedMethods("GET", "OPTIONS");
         registry.addMapping("/mcp")
                 .allowedOrigins(allowedOrigins.split(","))
                 .allowedMethods("GET", "POST", "DELETE", "OPTIONS")

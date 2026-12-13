@@ -7,8 +7,15 @@ services:
       - "8080:8080"
     environment:
       - DEEPSEEK_API_KEY=${DEEPSEEK_API_KEY:-}
+      - AI_VISION_API_KEY=${AI_VISION_API_KEY:-}
+      - AI_VISION_BASE_URL=${AI_VISION_BASE_URL:-}
+      - AI_VISION_MODEL=${AI_VISION_MODEL:-}
+      - AI_VISION_ENABLED=${AI_VISION_ENABLED:-true}
       - SPRING_AI_OPENAI_API_KEY=${DEEPSEEK_API_KEY:-local-disabled}
       - LLM_MODEL=${LLM_MODEL:-deepseek-chat}
+      - SPEECH_BASE_URL=${SPEECH_BASE_URL:-}
+      - SPEECH_API_KEY=${SPEECH_API_KEY:-}
+      - SPEECH_MODEL=${SPEECH_MODEL:-whisper-1}
       - REDIS_HOST=redis
       - TRIP_API_BASE=http://trip-gateway:9999
       - SPRING_PROFILES_ACTIVE=trip

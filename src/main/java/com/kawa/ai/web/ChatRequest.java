@@ -16,4 +16,6 @@ public class ChatRequest {
 
     /** 用户问题 */
     private String message;
+    /** 单张图片 data URL，仅支持 PNG、JPEG、WebP，最大 10 MB。 */
+    private String imageDataUrl;
 }

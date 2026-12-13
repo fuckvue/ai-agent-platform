@@ -15,3 +15,6 @@ agent-adapters/python-graph/__pycache__/
 frontend/node_modules/
 frontend/dist/
 src/main/resources/static/ui/
+
+frontend/public/ocr/
+frontend/public/input-tools.css

@@ -35,7 +35,7 @@ class ProductionBoundaryTest {
     }
 
     @Test void legacyDomainPostCannotChangeRunningInstance() throws Exception {
-        ChatController c = new ChatController(null,null,null,null,null,null,null,null,null,null);
+        ChatController c = new ChatController(null,null,null,null,null,null,null,null,null,null,null);
         try {
             MockMvcBuilders.standaloneSetup(c).build().perform(post("/ai/domain").param("value", "doc"))
                     .andExpect(status().isConflict());

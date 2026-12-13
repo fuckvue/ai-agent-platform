@@ -100,6 +100,20 @@ trip:
       app-secret: ${WECHAT_APP_SECRET:}
       token: ${WECHAT_TOKEN:testtoken}
 
+    vision:
+      enabled: ${AI_VISION_ENABLED:true}
+      base-url: ${AI_VISION_BASE_URL:}
+      api-key: ${AI_VISION_API_KEY:}
+      model: ${AI_VISION_MODEL:}
+      temperature: 0.2
+      timeout-seconds: 90
+      max-tokens: 1200
+
+    speech:
+      base-url: ${SPEECH_BASE_URL:}
+      api-key: ${SPEECH_API_KEY:}
+      model: ${SPEECH_MODEL:whisper-1}
+
     llm:
       enabled: ${LLM_ENABLED:true}
       base-url: ${LLM_BASE_URL:https://api.deepseek.com/v1}

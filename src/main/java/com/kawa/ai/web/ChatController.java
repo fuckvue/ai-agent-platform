@@ -57,6 +57,7 @@ public class ChatController {
     private final McpSessions mcpSessions;
     private final ObjectMapper mapper;
     private final com.kawa.ai.governance.ToolPolicy toolPolicy;
+    private final com.kawa.ai.input.VisionInputService vision;
 
     /** 流式请求专用线程池，避免长时间占用 Tomcat 工作线程 */
     private final ExecutorService streamExecutor;
@@ -65,6 +66,17 @@ public class ChatController {
                           RagService ragService, EmbeddingModel embeddingModel, AiProperties props,
                           McpSessions mcpSessions, ObjectMapper mapper,
                           com.kawa.ai.governance.ToolPolicy toolPolicy, com.kawa.ai.tenant.TenantPolicy tenantPolicy) {
+        this(agent, memory, toolRegistry, ragService, embeddingModel, props, mcpSessions, mapper,
+                toolPolicy, tenantPolicy, new com.kawa.ai.input.VisionInputService(
+                        props == null ? new AiProperties() : props, mapper == null ? new ObjectMapper() : mapper));
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ChatController(AiAgent agent, ConversationMemory memory, ToolRegistry toolRegistry,
+                          RagService ragService, EmbeddingModel embeddingModel, AiProperties props,
+                          McpSessions mcpSessions, ObjectMapper mapper,
+                          com.kawa.ai.governance.ToolPolicy toolPolicy, com.kawa.ai.tenant.TenantPolicy tenantPolicy,
+                          com.kawa.ai.input.VisionInputService vision) {
         this.tenantPolicy = tenantPolicy;
         this.agent = agent;
         this.memory = memory;
@@ -75,6 +87,7 @@ public class ChatController {
         this.mcpSessions = mcpSessions;
         this.mapper = mapper;
         this.toolPolicy = toolPolicy;
+        this.vision = vision;
         AtomicInteger seq = new AtomicInteger();
         this.streamExecutor = Executors.newFixedThreadPool(8, r -> {
             Thread t = new Thread(r, "ai-stream-" + seq.incrementAndGet());
@@ -99,10 +112,16 @@ public class ChatController {
      */
     @PostMapping("/chat")
     public R<AgentAnswer> chat(@RequestBody(required = false) ChatRequest request) {
-        if (request == null || request.getMessage() == null || request.getMessage().trim().isEmpty()) {
+        if (request == null || ((request.getMessage() == null || request.getMessage().trim().isEmpty())
+                && (request.getImageDataUrl() == null || request.getImageDataUrl().isEmpty()))) {
             return R.error(R.CODE_ERROR_PARAM, "message 不能为空");
         }
-        return R.ok(agent.chat(request.getSessionId(), request.getMessage(), Boolean.TRUE.equals(request.getWebSearch()), request.getRole()));
+        try {
+            String question = vision.questionWithImage(request.getMessage(), request.getImageDataUrl());
+            return R.ok(agent.chat(request.getSessionId(), question, Boolean.TRUE.equals(request.getWebSearch()), request.getRole()));
+        } catch (org.springframework.web.server.ResponseStatusException exception) {
+            return R.error(exception.getStatusCode().value(), exception.getReason());
+        }
     }
 
     /**
@@ -121,7 +140,7 @@ public class ChatController {
     @PostMapping(value = "/chat/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter chatStream(@RequestBody(required = false) ChatRequest request) {
         SseEmitter emitter = new SseEmitter(SSE_TIMEOUT);
-        if (request == null || request.getMessage() == null || request.getMessage().trim().isEmpty()) {
+        if (request == null || ((request.getMessage() == null || request.getMessage().isBlank()) && (request.getImageDataUrl() == null || request.getImageDataUrl().isBlank()))) {
             try {
                 emitter.send(SseEmitter.event().name("error").data("{\"message\":\"message 不能为空\"}"));
             } catch (Exception ignored) {
@@ -140,6 +159,19 @@ public class ChatController {
         String sessionId = request.getSessionId();
         boolean webSearch = Boolean.TRUE.equals(request.getWebSearch());
         String role = request.getRole();
+        String imageDataUrl = request.getImageDataUrl();
+        if (imageDataUrl != null && !imageDataUrl.isBlank()) {
+            try {
+                vision.validate(imageDataUrl);
+                if (!vision.available()) throw new org.springframework.web.server.ResponseStatusException(
+                        org.springframework.http.HttpStatus.SERVICE_UNAVAILABLE,
+                        "尚未配置视觉模型，请设置 AI_VISION_BASE_URL、AI_VISION_MODEL 和 AI_VISION_API_KEY");
+            } catch (org.springframework.web.server.ResponseStatusException exception) {
+                send(emitter, "error", Map.of("message", exception.getReason()));
+                emitter.complete();
+                return emitter;
+            }
+        }
         // ThreadLocal（登录态/租户）不会自动带到线程池，这里快照后手动恢复
         final com.kawa.ai.auth.AuthUser authSnapshot = com.kawa.ai.auth.AuthContext.get();
         final String tenantSnapshot = com.kawa.ai.tenant.TenantContext.get();
@@ -149,7 +181,11 @@ public class ChatController {
             }
             com.kawa.ai.tenant.TenantContext.set(tenantSnapshot);
             try {
-                agent.chatStream(sessionId, question, webSearch, role, new AgentStreamListener() {
+                if (imageDataUrl != null && !imageDataUrl.isBlank()) {
+                    send(emitter, "status", Map.of("message", "正在分析图片并提取搜索关键词…"));
+                }
+                String enrichedQuestion = vision.questionWithImage(question, imageDataUrl);
+                agent.chatStream(sessionId, enrichedQuestion, webSearch, role, new AgentStreamListener() {
                     @Override
                     public void onMeta(String sid, String model, boolean fallback) {
                         Map<String, Object> meta = new LinkedHashMap<>();
@@ -196,7 +232,7 @@ public class ChatController {
             } catch (Exception e) {
                 log.warn("流式问答异常: {}", e.getMessage());
                 Map<String, Object> err = new LinkedHashMap<>();
-                err.put("message", e.getMessage());
+                err.put("message", e instanceof org.springframework.web.server.ResponseStatusException statusException ? statusException.getReason() : "问答处理失败，请稍后重试");
                 send(emitter, "error", err);
                 emitter.complete();
             } finally {

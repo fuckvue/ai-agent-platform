@@ -1,0 +1,13 @@
+.input-tools { display:flex; flex-wrap:wrap; align-items:center; gap:8px 12px; width:100%; margin:0 0 10px; font:12px/1.5 "Microsoft YaHei",system-ui,sans-serif; }
+.input-tools-buttons { display:flex; gap:8px; flex-shrink:0; }
+.input-tool { border:1px solid #dce6df; border-radius:7px; background:#f6faf7; color:#386649; padding:6px 12px; font:inherit; cursor:pointer; }
+.input-tool:hover:enabled { background:#e9f4ec; border-color:#9cbaa5; }
+.input-tool:focus-visible { outline:2px solid #368352; outline-offset:2px; }
+.input-tool:disabled { opacity:.5; cursor:not-allowed; }
+.input-tool[aria-pressed="true"] { color:#a92d32; border-color:#e3a9ac; background:#fff0f0; }
+.input-tool-status { color:#708078; overflow-wrap:anywhere; }
+.input-tool-status.error { color:#b23a37; }
+.composer-bar:has(.input-tools) { flex-wrap:wrap; }
+.composer-bar .input-tools { margin:4px 0; }
+
+.image-attachment{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;padding:8px;border:1px solid #dce6df;border-radius:8px;margin-bottom:8px}.image-attachment img{width:58px;height:54px;object-fit:contain}.image-attachment button{margin-left:auto;border:0;background:transparent;font-size:22px;cursor:pointer}.message-image{display:block;max-width:100%;max-height:280px;object-fit:contain;margin-bottom:10px;border-radius:8px}

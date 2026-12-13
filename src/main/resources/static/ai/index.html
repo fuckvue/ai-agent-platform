@@ -289,6 +289,7 @@
             .composer textarea { min-width: 0; }
         }
     </style>
+    <link rel="stylesheet" href="/ui/input-tools.css">
 </head>
 <body>
 <aside class="sidebar" id="sidebar" aria-label="会话与快捷操作">
@@ -997,17 +998,32 @@ if (!sessionId) {
 
     async function send() {
         const text = input.value.trim();
-        if (!text || sendBtn.disabled || clearing) return;
+        const imageFile = window.aiPendingImageFile || null;
+        if ((!text && !imageFile) || sendBtn.disabled || clearing || input.dataset.recognitionBusy === 'true') return;
+        sendBtn.disabled = true;
+        let imageDataUrl = null;
+        if (imageFile) {
+            try { imageDataUrl = await new Promise((resolve, reject) => {
+                const reader = new FileReader();
+                reader.onload = () => resolve(reader.result);
+                reader.onerror = () => reject(new Error('读取图片失败'));
+                reader.readAsDataURL(imageFile);
+            }); } catch (error) { sendBtn.disabled = false; window.alert(error.message); return; }
+            window.aiPendingImageFile = null;
+        }
         historyVersion++;
         setSidebar(false);
         input.value = '';
-        addUser(text);
+        addUser(text || '请识别并回答这张图片', imageDataUrl);
+        document.querySelector('.composer-bar .image-attachment')?.remove();
+        if (window.aiPendingImagePreview) URL.revokeObjectURL(window.aiPendingImagePreview);
+        window.aiPendingImagePreview = null;
         const typing = '<span class="typing"><i></i><i></i><i></i></span>';
         const bubble = addBot(typing, true);
         sendBtn.disabled = true;
         newSession.disabled = true;
 
-        const body = JSON.stringify({sessionId, message: text, webSearch: webSearchOn});
+        const body = JSON.stringify({sessionId, message: text, webSearch: webSearchOn, imageDataUrl});
         let answer = '';
         try {
             if (!window.ReadableStream || !window.TextDecoder) {
@@ -1017,7 +1033,9 @@ if (!sessionId) {
                 renderAnswer(bubble, response.data);
             } else {
                 await streamChat(body, (event, payload) => {
-                    if (event === 'delta') {
+                    if (event === 'status') {
+                        bubble.textContent = payload.message;
+                    } else if (event === 'delta') {
                         answer += payload.text || '';
                         bubble.innerHTML = mdToHtml(answer);
                         chat.scrollTop = chat.scrollHeight;
@@ -1088,11 +1106,19 @@ if (!sessionId) {
     }
 
     /* ---------------- 渲染 ---------------- */
-    function addUser(text) {
+    function addUser(text, imageDataUrl) {
         const wrap = document.createElement('div');
         wrap.className = 'msg user';
         wrap.innerHTML = `<div class="avatar">🙋</div><div><div class="bubble"></div></div>`;
-        wrap.querySelector('.bubble').textContent = text;
+        const userBubble = wrap.querySelector('.bubble');
+        userBubble.textContent = text;
+        if (imageDataUrl) {
+            const image = document.createElement('img');
+            image.src = imageDataUrl;
+            image.className = 'message-image';
+            image.alt = '发送的图片';
+            userBubble.prepend(image);
+        }
         messages.appendChild(wrap);
         chat.scrollTop = chat.scrollHeight;
     }
@@ -1278,5 +1304,6 @@ if (!sessionId) {
         setTimeout(send, 300);
     }
 </script>
+<script type="module" src="/ui/input-tools.js"></script>
 </body>
 </html>

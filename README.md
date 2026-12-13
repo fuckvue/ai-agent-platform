@@ -423,6 +423,30 @@ java -jar target/ai-agent-platform.jar
 
 ---
 
+## 语音输入与图片问答
+
+新版聊天页 `/ui/` 和原聊天页 `/ai/` 的输入区均提供语音输入和图片附件。
+
+- 点击“语音输入”，允许麦克风权限，说话后点击“结束录音”。文字填入输入框，可以编辑后发送。单次最长录音 60 秒。
+- 选择、粘贴或拖入 PNG、JPG、WebP 图片，单张最大 10 MB。图片会作为图片内容随问题发送给视觉大模型，由模型理解图像、提取文字和关键词并回答。
+- 需要配置支持图片输入的 OpenAI 兼容视觉模型。图片分析结果随文本问答进入会话历史，可用于继续追问。原图保留在当前页面的消息预览中，刷新页面后历史记录展示文字分析结果。
+
+默认语音输入使用浏览器的 SpeechRecognition 服务，支持情况与网络可用性取决于浏览器。建议使用 Chrome 或 Edge，通过 `http://localhost:8080` 或 HTTPS 访问，并授予麦克风权限。
+
+图片问答可通过 `AI_VISION_BASE_URL`、`AI_VISION_API_KEY` 和 `AI_VISION_MODEL` 配置 OpenAI 兼容的视觉模型。例如可使用对应服务商提供的多模态模型名。未配置视觉服务地址或模型时，文本问答与语音输入仍可使用，图片问答会提示配置要求。Compose 部署时在 `.env` 中设置这些变量后重建 AI 服务。
+
+需要使用服务端语音转写时，配置 OpenAI 兼容的音频转写服务。`SPEECH_BASE_URL` 应包含接口前缀，例如 `https://speech.example.com/v1`，后端会请求其 `/audio/transcriptions` 端点。
+
+```properties
+SPEECH_BASE_URL=https://speech.example.com/v1
+SPEECH_API_KEY=your-speech-service-key
+SPEECH_MODEL=whisper-1
+```
+
+Docker Compose 会读取这三个环境变量，配置后重新创建 AI 服务。接口密钥在服务端使用。浏览器会自动选择服务端录音转写。`GET /ai/input/capabilities` 返回 `serverSpeech` 和 `vision` 能力状态。
+
+旅游站首页和搜索结果页共享语音、图片搜索入口。语音结束后按识别文字搜索，上传、粘贴或拖入图片后请求 `POST /ai/input/image`，视觉模型返回 `summary`、`text`、`keywords` 和 `query`，前端使用 `query` 跳转当前分类的搜索页。默认连接当前主机的 8080 端口，可通过页面 `meta[name="ai-agent-base"]` 指定 AI 服务地址。
+
 ## 1.1 Docker 运行
 
 两套 compose，先起 trip（业务 + 中间件），再起 AI 平台：
