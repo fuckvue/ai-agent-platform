@@ -33,6 +33,7 @@ onBeforeUnmount(() => {
 function removeSelectedImage() {
   if (selectedImage.value) URL.revokeObjectURL(selectedImage.value.preview)
   selectedImage.value = null
+  inputTools?.clearNotice()
 }
 
 async function sendMessage(text = prompt.value) {
@@ -49,6 +50,7 @@ async function sendMessage(text = prompt.value) {
   }) : null } catch (error) { sending.value = false; window.alert(error.message); return }
   prompt.value = ''
   selectedImage.value = null
+  if (image) inputTools?.clearNotice()
   messages.value.push({ role: 'user', content: question || '请识别并回答这张图片', imagePreview: image?.preview, tools: [] })
   messages.value.push({ role: 'assistant', content: '', tools: [] })
   const answer = messages.value[messages.value.length - 1]

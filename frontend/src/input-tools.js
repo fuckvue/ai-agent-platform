@@ -240,6 +240,7 @@ export function mountInputTools(host, input, options = {}) {
   refresh()
   return {
     refresh,
+    clearNotice() { notice('') },
     destroy() {
       destroyed = true
       pending.abort()
