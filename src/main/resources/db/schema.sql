@@ -274,3 +274,13 @@ CREATE TABLE IF NOT EXISTS ai_approval_execution (
     UNIQUE (tenant_id, intent_hash),
     FOREIGN KEY (tenant_id) REFERENCES ai_tenant(tenant_id)
 );
+
+-- 中台评测历史按租户和领域保存。
+CREATE TABLE IF NOT EXISTS ai_eval_run (
+    id VARCHAR(36) NOT NULL PRIMARY KEY,
+    tenant_id VARCHAR(64) NOT NULL,
+    domain VARCHAR(32) NOT NULL,
+    finished_at BIGINT NOT NULL,
+    result_json CLOB NOT NULL,
+    FOREIGN KEY (tenant_id) REFERENCES ai_tenant(tenant_id)
+);

@@ -196,6 +196,11 @@ public class GovernanceController {
         return R.ok(eval.run(limit));
     }
 
+    @GetMapping("/eval/history")
+    public R<List<Map<String, Object>>> evalHistory(@RequestParam(defaultValue = "10") int limit) {
+        return R.ok(eval.history(limit));
+    }
+
     /** 内容审核测试：直接看一段文本能不能放行 */
     @PostMapping("/moderation/check")
     public R<Map<String, Object>> moderate(@RequestParam String text) {

@@ -16,6 +16,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import com.kawa.ai.domain.DomainRuntime;
+import com.kawa.ai.tenant.TenantContext;
+import org.springframework.jdbc.core.JdbcTemplate;
 
 /**
  * 评测：拿 golden set 跑一遍，算关键词命中率、工具命中率、平均延迟。
@@ -28,10 +31,12 @@ public class EvalService {
 
     private final AiAgent agent;
     private final ObjectMapper mapper;
+    private final JdbcTemplate jdbc;
 
-    public EvalService(AiAgent agent, ObjectMapper mapper) {
+    public EvalService(AiAgent agent, ObjectMapper mapper, JdbcTemplate jdbc) {
         this.agent = agent;
         this.mapper = mapper;
+        this.jdbc = jdbc;
     }
 
     public List<Map<String, Object>> loadGolden() {
@@ -114,7 +119,34 @@ public class EvalService {
         summary.put("toolRate", n == 0 ? 0 : round(toolHit * 100.0 / n));
         summary.put("avgCostMs", n == 0 ? 0 : totalMs / n);
         summary.put("details", details);
+        summary.put("finishedAt", System.currentTimeMillis());
+        try {
+            jdbc.update("INSERT INTO ai_eval_run(id,tenant_id,domain,finished_at,result_json) VALUES(?,?,?,?,?)",
+                    UUID.randomUUID().toString(), TenantContext.get(), DomainRuntime.get(),
+                    summary.get("finishedAt"), mapper.writeValueAsString(summary));
+        } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException("评测结果序列化失败", e);
+        }
         return summary;
+    }
+
+    public Map<String, Object> lastRun() {
+        List<Map<String, Object>> runs = history(1);
+        return runs.isEmpty() ? Map.of() : runs.get(0);
+    }
+
+    /** 当前租户、当前领域的最近评测，按完成时间倒序。 */
+    public List<Map<String, Object>> history(int limit) {
+        return jdbc.query("SELECT result_json FROM ai_eval_run WHERE tenant_id=? AND domain=?"
+                        + " ORDER BY finished_at DESC,id DESC LIMIT ?",
+                (rs, row) -> {
+                    try {
+                        return mapper.readValue(rs.getString(1),
+                                new com.fasterxml.jackson.core.type.TypeReference<Map<String, Object>>() {});
+                    } catch (com.fasterxml.jackson.core.JsonProcessingException e) {
+                        throw new IllegalStateException("评测历史读取失败", e);
+                    }
+                }, TenantContext.get(), DomainRuntime.get(), Math.max(1, Math.min(limit, 20)));
     }
 
     private static double round(double v) {

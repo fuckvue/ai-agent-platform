@@ -9,7 +9,7 @@ export default defineConfig({
     outDir: '../src/main/resources/static/ui',
     rollupOptions: {
       preserveEntrySignatures: 'strict',
-      input: { app: resolve('index.html'), 'input-tools': resolve('src/legacy-input.js'), 'search-tools': resolve('src/search-tools.js') },
+      input: { app: resolve('index.html'), dashboard: resolve('dashboard.html'), 'input-tools': resolve('src/legacy-input.js'), 'search-tools': resolve('src/search-tools.js') },
       output: {
         entryFileNames: chunk => ['input-tools', 'search-tools'].includes(chunk.name) ? chunk.name + '.js' : 'assets/[name]-[hash].js',
         assetFileNames: asset => asset.names?.includes('input-tools.css') ? 'input-tools.css' : 'assets/[name]-[hash][extname]'

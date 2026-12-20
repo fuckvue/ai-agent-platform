@@ -105,6 +105,7 @@ async function sendMessage(text = prompt.value) {
       <button class="new-chat" @click="messages = []"><span>＋</span> 新建对话</button>
       <div class="rail-label">工作空间</div>
       <button class="nav-item active"><span class="nav-icon">◈</span> 智能体对话</button>
+      <a class="nav-item" href="/ui/dashboard.html"><span class="nav-icon">▦</span> 中台观测</a>
       <a class="nav-item" href="/ai/kb.html"><span class="nav-icon">▤</span> 知识库</a>
       <a class="nav-item" href="/ai/stats.html"><span class="nav-icon">▥</span> 工具统计</a>
       <div class="rail-bottom"><span class="status-dot"></span><span>Java 服务就绪</span><span class="version">v1.0</span></div>
