@@ -71,7 +71,7 @@ $deleted | Select-Object -First 10 | ForEach-Object { Write-Output ("  - " + $_)
 if ($tree.Count -eq 0) { Write-Output '没有变化，跳过'; exit 0 }
 
 $nt = Post-Json "$api/git/trees" @{base_tree = $base.tree.sha; tree = $tree}
-$msg = "feat(adapters): 新增 LangGraph 编排层与 Spring AI 工具调用示例（本机已验证）`n`n- agent-adapters/python-graph：plan→worker→merge 三节点图，worker 经 LangChain tool 调主工程 /ai/chat`n- agent-adapters/spring-ai-demo：Boot 3.4 + Spring AI 1.1.8，@Tool 注册 + ChatClient 工具循环，已跑通`n- README 记录框架能力与自研治理的边界；主工程未改动"
+$msg = "feat: 三平台可观测性看板；同步最新代码并清理历史遗留脚本`n`n- 新增可观测性看板：frontend/src/dashboard 与 dashboard.html`n- 同步 trip-integration 最新改动`n- 移除历史遗留的简历/面经生成脚本`n- 数据库口令与 API Key 一律不入库"
 $nc = Post-Json "$api/git/commits" @{message = $msg; tree = $nt.sha; parents = @($ref.object.sha); author = @{name = 'ZJD'; email = '149457933+fuckvue@users.noreply.github.com'}}
 Post-Json "$api/git/refs/heads/main" @{sha = $nc.sha; force = $true} 60 | Out-Null
 Write-Output ("已推送: " + $nc.sha.Substring(0, 7))

@@ -69,6 +69,17 @@ public class ApprovalStore {
                 ROW, TenantContext.get());
     }
 
+    /** 全量审批状态计数，供中台使用，避免列表分页影响数量。 */
+    public java.util.Map<String, Object> stats() {
+        java.util.Map<String, Object> result = new java.util.LinkedHashMap<>();
+        for (State state : State.values()) {
+            Long count = jdbc.queryForObject("SELECT COUNT(*) FROM ai_approval_execution WHERE tenant_id=? AND state=?",
+                    Long.class, TenantContext.get(), state.name());
+            result.put(state.name(), count == null ? 0L : count);
+        }
+        return result;
+    }
+
     public Pending get(String id) {
         List<Pending> rows = jdbc.query(SELECT + " AND id=?", ROW, TenantContext.get(), id);
         return rows.isEmpty() ? null : rows.get(0);

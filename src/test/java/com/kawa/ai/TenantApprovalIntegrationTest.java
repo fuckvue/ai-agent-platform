@@ -69,6 +69,17 @@ class TenantApprovalIntegrationTest {
         doReturn(Optional.of(tool)).when(governor).findToolForApproval("write_test");
     }
 
+    @Test void dashboardSummaryClampsWindowAndReturnsAllCenters() throws Exception {
+        mvc.perform(get("/ai/dashboard/summary").param("hours", "999"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.windowHours").value(168))
+                .andExpect(jsonPath("$.data.tenant").value("default"))
+                .andExpect(jsonPath("$.data.data.status").isNotEmpty())
+                .andExpect(jsonPath("$.data.evaluation.status").isNotEmpty())
+                .andExpect(jsonPath("$.data.security.status").isNotEmpty())
+                .andExpect(jsonPath("$.data.runtime.uptimeMs").isNumber());
+    }
+
     @AfterEach void clearContext() {
         TenantContext.clear();
         org.springframework.test.util.ReflectionTestUtils.setField(DomainRuntime.class, "current", "doc");

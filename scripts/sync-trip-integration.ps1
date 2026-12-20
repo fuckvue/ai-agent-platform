@@ -47,25 +47,7 @@ Write-Output ("已复制: " + $copied)
 Copy-Item (Join-Path $trip 'README.md') (Join-Path $dst 'README-trip.md') -Force
 Write-Output 'README → README-trip.md'
 
-# ---------- 3. 脱敏：数据库口令 ----------
-$secretFiles = Get-ChildItem $dst -Recurse -File -Include *.yml,*.yaml,*.properties,*.md
-$sanitized = 0
-foreach ($file in $secretFiles) {
-    $text = [IO.File]::ReadAllText($file.FullName, [Text.Encoding]::UTF8)
-    $orig = $text
-    $text = $text -replace 'MYSQL_ROOT_PASSWORD:\s*zjd123456', 'MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-change-me-local}'
-    $text = $text -replace '-pzjd123456', '-p${MYSQL_ROOT_PASSWORD:-change-me-local}'
-    $text = $text -replace '\$\{DB_PASSWORD:zjd123456\}', '${DB_PASSWORD:-change-me-local}'
-    $text = $text -replace '(?<![A-Za-z0-9_])zjd123456(?![A-Za-z0-9_])', 'change-me-local'
-    $text = [regex]::Replace($text, 'sk-[A-Za-z0-9]{20,}', 'sk-***REDACTED***')
-    if ($text -ne $orig) {
-        [IO.File]::WriteAllText($file.FullName, $text, (New-Object Text.UTF8Encoding($false)))
-        $sanitized++
-    }
-}
-Write-Output ("脱敏文件: " + $sanitized)
-
-# ---------- 4. 重新生成 changes.diff ----------
+# ---------- 3. 重新生成 changes.diff ----------
 Set-Location $trip
 $diffPaths = $files
 $tmp = New-TemporaryFile
@@ -81,8 +63,24 @@ $diff = git diff HEAD -- $diffPaths
 [IO.File]::WriteAllText((Join-Path $dst 'changes.diff'), $sb.ToString(), (New-Object Text.UTF8Encoding($false)))
 Write-Output ("changes.diff: " + [math]::Round((Get-Item (Join-Path $dst 'changes.diff')).Length / 1KB, 1) + " KB")
 
+# ---------- 4. 脱敏：数据库凭据与模型密钥 ----------
+$secretFiles = Get-ChildItem $dst -Recurse -File -Include *.yml,*.yaml,*.properties,*.md,*.diff
+$sanitized = 0
+foreach ($file in $secretFiles) {
+    $text = [IO.File]::ReadAllText($file.FullName, [Text.Encoding]::UTF8)
+    $orig = $text
+    $text = [regex]::Replace($text, '(?m)(MYSQL_ROOT_PASSWORD:\s*)(?!\$\{)[^\r\n]+', '$1${MYSQL_ROOT_PASSWORD:-change-me-local}')
+    $text = [regex]::Replace($text, '-p(?!\$\{)[^\s\x22\x27]+', '-p${MYSQL_ROOT_PASSWORD:-change-me-local}')
+    $text = [regex]::Replace($text, '\$\{DB_PASSWORD:[^}]+\}', '${DB_PASSWORD:-change-me-local}')
+    $text = [regex]::Replace($text, 'sk-[A-Za-z0-9]{20,}', 'sk-***REDACTED***')
+    if ($text -ne $orig) {
+        [IO.File]::WriteAllText($file.FullName, $text, (New-Object Text.UTF8Encoding($false)))
+        $sanitized++
+    }
+}
+Write-Output ("脱敏文件: " + $sanitized)
 # ---------- 5. 再扫一遍有无残留密钥 ----------
 $left = Get-ChildItem $dst -Recurse -File | Where-Object { $_.Extension -in '.yml','.yaml','.properties','.md','.diff','.java','.js','.html' } |
-    Select-String -Pattern 'zjd123456|sk-[A-Za-z0-9]{20,}' -ErrorAction SilentlyContinue
+    Select-String -Pattern '(?i)(MYSQL_ROOT_PASSWORD:\s*(?!\$\{)\S+|\$\{DB_PASSWORD:[^}]+\}|mysql\s+-u\S+\s+-p(?!\$\{)\S+|sk-[A-Za-z0-9]{20,})' -ErrorAction SilentlyContinue
 if ($left) { Write-Output '⚠️ 仍有残留：'; $left | ForEach-Object { Write-Output ("  " + $_.Path + ":" + $_.LineNumber) } }
 else { Write-Output '密钥扫描：干净 ✅' }
