@@ -41,7 +41,7 @@ public class WebConfig implements WebMvcConfigurer {
         registry.addViewController("/").setViewName(homePage);
         registry.addViewController("/ui").setViewName(homePage);
         registry.addViewController("/ui/").setViewName(homePage);
-        registry.addViewController("/ai").setViewName("forward:/ai/index.html");
-        registry.addViewController("/ai/").setViewName("forward:/ai/index.html");
+        registry.addViewController("/ai").setViewName(homePage);
+        registry.addViewController("/ai/").setViewName(homePage);
     }
 }

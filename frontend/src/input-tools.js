@@ -15,8 +15,9 @@ export function mountInputTools(host, input, options = {}) {
 
   const controls = document.createElement('div')
   controls.className = 'input-tools'
+  controls.classList.toggle('input-tools-external', options.inlineInput === false)
   controls.innerHTML = '<div class="input-tools-bar"><button type="button" class="input-tool add-tool" aria-label="添加图片" title="上传图片">' +
-    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>' +
+    '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.5 11.5 12 20a6 6 0 0 1-8.5-8.5L12 3a4 4 0 0 1 5.7 5.7l-8.5 8.5a2 2 0 0 1-2.9-2.9l8-8"/></svg></button>' +
     '<div class="input-tools-field"></div><div class="input-tools-buttons">' +
     '<button type="button" class="input-tool voice-tool" aria-label="语音输入" title="语音输入" aria-pressed="false">' +
     '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="3" width="6" height="12" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 18v3m-4 0h8"/></svg></button>' +
@@ -31,6 +32,8 @@ export function mountInputTools(host, input, options = {}) {
   const imageButton = controls.querySelector('.image-tool')
   const fileInput = controls.querySelector('.input-tool-file')
   const status = controls.querySelector('.input-tool-status')
+  const actionButtons = [addButton, voiceButton, imageButton]
+  if (options.actionsHost) options.actionsHost.append(...actionButtons)
 
   function notice(text, error = false) {
     if (destroyed) return
@@ -47,7 +50,7 @@ export function mountInputTools(host, input, options = {}) {
     voiceButton.disabled = stopping || busy || Boolean(options.isDisabled?.())
     addButton.disabled = disabled()
     imageButton.disabled = disabled()
-    input.readOnly = recording || busy
+    input.readOnly = recording || busy || Boolean(options.isDisabled?.())
     options.onBusyChange?.(recording || busy)
   }
 
@@ -252,6 +255,11 @@ export function mountInputTools(host, input, options = {}) {
       input.removeEventListener('paste', onPaste)
       input.removeEventListener('dragover', onDrag)
       input.removeEventListener('drop', onDrop)
+      addButton.removeEventListener('click', onPick)
+      voiceButton.removeEventListener('click', onVoice)
+      imageButton.removeEventListener('click', onPick)
+      fileInput.removeEventListener('change', onFile)
+      if (options.actionsHost) actionButtons.forEach(button => button.remove())
       controls.remove()
     }
   }

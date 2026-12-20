@@ -382,17 +382,22 @@
         </div>
     </div>
 
-    <div class="composer">
-        <div class="composer-bar">
-            <button type="button" class="web-toggle" id="webToggle" title="知识库不够时联网搜索">
-                <span class="dot"></span>🌐 联网搜索
-            </button>
-            <span class="web-hint" id="webHint">知识库没有的内容会去网上找</span>
-        </div>
+    <div class="composer legacy-composer">
         <div class="composer-inner">
-            <textarea id="input" aria-label="消息" placeholder="问我任何旅行问题，例如：广州长隆亲子游怎么安排？（Enter 发送，Shift+Enter 换行）"></textarea>
-            <button class="send" id="send">发送</button>
+            <textarea id="input" rows="3" aria-label="消息" placeholder="给 Agent 发送消息"></textarea>
+            <div class="composer-toolbar">
+                <button type="button" class="web-toggle" id="webToggle" title="知识库不够时联网搜索" aria-pressed="false">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
+                    联网搜索
+                </button>
+                <span class="web-hint" id="webHint" role="status" hidden></span>
+                <div class="composer-tools"></div>
+                <button type="button" class="send" id="send" aria-label="发送消息" title="发送消息">
+                    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>
+                </button>
+            </div>
         </div>
+        <div class="composer-footnote">内容由 AI 生成，请核对重要信息</div>
     </div>
 </div>
 
@@ -970,6 +975,7 @@ if (!sessionId) {
     const webHint = document.getElementById('webHint');
     function renderWebToggle() {
         webToggle.classList.toggle('on', webSearchOn);
+        webToggle.setAttribute('aria-pressed', String(webSearchOn));
         webHint.textContent = webSearchOn
             ? '知识库和网上都会查（多花几秒）'
             : '知识库没有的内容会去网上找';

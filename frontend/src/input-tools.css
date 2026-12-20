@@ -1,21 +1,357 @@
-.input-tools{display:block;width:100%;margin:0;font:12px/1.5 "Microsoft YaHei",system-ui,sans-serif}
-.input-tools-bar{display:flex;align-items:center;gap:13px;min-height:62px;padding:8px 14px;background:#fff;border:1px solid #e3e7e3;border-radius:999px;box-shadow:0 3px 12px rgba(25,38,29,.14);transition:border-color .16s,box-shadow .16s}
-.input-tools-bar:focus-within{border-color:#c6d0c8;box-shadow:0 3px 14px rgba(25,38,29,.17)}
-.input-tools-field{flex:1;min-width:0;display:flex;align-items:center}
-.input-tools-field textarea{display:block;width:100%;min-width:0;min-height:38px;max-height:150px;resize:vertical;border:0!important;outline:0!important;box-shadow:none!important;border-radius:0!important;padding:9px 0!important;background:transparent!important;color:inherit;font-family:inherit;font-size:14px;line-height:1.5}
-.input-tools-field textarea:focus{border:0!important;box-shadow:none!important}
-.input-tools-buttons{display:flex;align-items:center;gap:12px;flex-shrink:0}
-.input-tool{display:grid;place-items:center;width:34px;height:34px;padding:0;border:0;border-radius:50%;background:transparent;color:#252925;cursor:pointer;transition:background .15s,color .15s}
-.input-tool svg{width:21px;height:21px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.input-tool:hover:enabled{background:#f0f2f0;color:#315f43}
-.input-tool:focus-visible{outline:2px solid #368352;outline-offset:2px}
-.input-tool:disabled{opacity:.45;cursor:not-allowed}
-.input-tool[aria-pressed="true"]{color:#b23a37;background:#fff0f0}
-.add-tool svg{width:24px;height:24px;stroke-width:2.4}
-.input-tool-status{display:block;min-height:0;padding:0 14px;color:#708078;overflow-wrap:anywhere}
-.input-tool-status:not(:empty){padding-top:7px}
-.input-tool-status.error{color:#b23a37}
-.composer-inner:has(.input-tools){display:block}
-.composer-inner:has(.input-tools)>.input-tools{width:100%}
-.composer-inner:has(.input-tools)>.image-attachment{margin-top:8px}
-.image-attachment{display:flex;align-items:center;gap:10px;width:100%;box-sizing:border-box;padding:8px;border:1px solid #dce6df;border-radius:12px;margin-bottom:8px;background:#fff}.image-attachment img{width:58px;height:54px;object-fit:contain}.image-attachment button{margin-left:auto;border:0;background:transparent;font-size:22px;cursor:pointer}.message-image{display:block;max-width:100%;max-height:280px;object-fit:contain;margin-bottom:10px;border-radius:8px}
+.input-tools {
+  display: block;
+  width: 100%;
+  margin: 0;
+  font: 12px/1.5 "Microsoft YaHei", system-ui, sans-serif;
+}
+
+.input-tools-bar {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-height: 62px;
+  padding: 8px 14px;
+  border: 1px solid #e5e7ed;
+  border-radius: 24px;
+  background: #fff;
+  box-shadow: 0 3px 12px rgba(31, 40, 64, .06);
+}
+
+.input-tools-field {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+}
+
+.input-tools-field textarea {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  min-height: 38px;
+  max-height: 150px;
+  padding: 9px 0;
+  resize: vertical;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: inherit;
+  font: inherit;
+}
+
+.input-tools-buttons {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.input-tool {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: #687081;
+  cursor: pointer;
+}
+
+.input-tool svg {
+  width: 21px;
+  height: 21px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.input-tool:hover:enabled {
+  background: #eff2ff;
+  color: #526df5;
+}
+
+.input-tool:focus-visible {
+  outline: 2px solid #8595fa;
+  outline-offset: 2px;
+}
+
+.input-tool:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.input-tool[aria-pressed="true"] {
+  background: #fff0f1;
+  color: #d65062;
+}
+
+.input-tool-status {
+  display: block;
+  padding: 0 14px;
+  color: #8a91a0;
+  overflow-wrap: anywhere;
+}
+
+.input-tool-status:not(:empty) {
+  padding-top: 7px;
+}
+
+.input-tool-status.error {
+  color: #d65062;
+}
+
+.input-tools-external .input-tools-bar {
+  display: none;
+}
+
+.input-tool-status:empty {
+  display: none;
+}
+
+.image-attachment {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 8px;
+  border: 1px solid #e9ebf1;
+  border-radius: 11px;
+  margin: 3px 0 8px;
+  background: #fafbfc;
+  color: #737b8a;
+  font-size: 11px;
+}
+
+.image-attachment img {
+  width: 46px;
+  height: 42px;
+  object-fit: cover;
+  border-radius: 7px;
+}
+
+.image-attachment button {
+  margin-left: auto;
+  border: 0;
+  background: transparent;
+  color: #8a91a0;
+  font-size: 20px;
+  cursor: pointer;
+}
+
+.message-image {
+  display: block;
+  max-width: min(380px, 100%);
+  max-height: 300px;
+  object-fit: contain;
+  margin: 0 0 10px;
+  border: 1px solid #e8eaf0;
+  border-radius: 10px;
+}
+
+.legacy-composer {
+  --composer-blue: #526df5;
+  padding: 15px 24px 14px;
+  border-top: 0;
+  background: transparent;
+}
+
+.legacy-composer .composer-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 0;
+  padding: 10px 14px 12px;
+  border: 1px solid #e2e5eb;
+  border-radius: 25px;
+  background: #fff;
+  box-shadow: 0 3px 13px rgba(31, 40, 64, .055);
+  transition: border-color .16s, box-shadow .16s;
+}
+
+.legacy-composer .composer-inner:focus-within {
+  border-color: #cbd2fa;
+  box-shadow: 0 5px 20px rgba(52, 71, 161, .085);
+}
+
+.legacy-composer textarea,
+.legacy-composer textarea:focus {
+  flex: none;
+  width: 100%;
+  box-sizing: border-box;
+  min-height: 84px;
+  max-height: 210px;
+  padding: 11px 7px 6px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: transparent;
+  box-shadow: none;
+  color: #303746;
+  font-size: 15px;
+  line-height: 1.65;
+}
+
+.legacy-composer textarea::placeholder {
+  color: #adb3bf;
+}
+
+.legacy-composer .composer-toolbar,
+.legacy-composer .composer-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.legacy-composer .composer-tools {
+  margin-left: auto;
+  gap: 4px;
+}
+
+.legacy-composer .web-toggle {
+  display: inline-flex;
+  height: 34px;
+  align-items: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid #e8eaf0;
+  border-radius: 18px;
+  background: #fff;
+  color: #60697a;
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.legacy-composer .web-toggle:hover,
+.legacy-composer .web-toggle.on {
+  border-color: #dce1ff;
+  background: #eff2ff;
+  color: var(--composer-blue);
+}
+
+.legacy-composer .input-tool,
+.legacy-composer button.send {
+  display: grid;
+  width: 36px;
+  height: 36px;
+  flex: none;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: none;
+  color: #7d8594;
+  cursor: pointer;
+}
+
+.legacy-composer .input-tool:hover:enabled {
+  background: #f2f4ff;
+  color: var(--composer-blue);
+}
+
+.legacy-composer .input-tool[aria-pressed="true"] {
+  background: #fff0f1;
+  color: #d65062;
+}
+
+.legacy-composer button.send {
+  background: var(--composer-blue);
+  color: #fff;
+}
+
+.legacy-composer button.send:hover:enabled {
+  background: #7187fa;
+}
+
+.legacy-composer button.send:disabled {
+  opacity: 1;
+  background: #b0bdff;
+  cursor: not-allowed;
+}
+
+.legacy-composer .input-tool:disabled {
+  opacity: .45;
+  cursor: not-allowed;
+}
+
+.legacy-composer svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.legacy-composer .web-toggle svg {
+  width: 15px;
+  height: 15px;
+}
+
+.legacy-composer button:focus-visible {
+  outline: 2px solid #8595fa;
+  outline-offset: 2px;
+}
+
+.legacy-composer .input-tool-status {
+  display: block;
+  padding: 6px 7px 0;
+  color: #8a91a0;
+  font-size: 11px;
+}
+
+.legacy-composer .input-tool-status:empty {
+  display: none;
+}
+
+.legacy-composer .input-tool-status.error {
+  color: #d65062;
+}
+
+.legacy-composer .composer-footnote {
+  padding-top: 10px;
+  color: #aab0bb;
+  font-size: 10px;
+  text-align: center;
+}
+
+@media (max-width: 600px) {
+  .legacy-composer {
+    padding: 10px 12px;
+  }
+
+  .legacy-composer .composer-inner {
+    padding: 8px 10px 9px;
+    border-radius: 21px;
+  }
+
+  .legacy-composer textarea {
+    min-height: 74px;
+    font-size: 14px;
+  }
+
+  .legacy-composer .input-tool {
+    width: 32px;
+    height: 32px;
+  }
+
+  .legacy-composer .composer-toolbar {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 2px;
+  }
+
+  .legacy-composer .composer-tools {
+    min-width: 0;
+    justify-content: flex-end;
+    gap: 0;
+    margin-left: 0;
+  }
+}

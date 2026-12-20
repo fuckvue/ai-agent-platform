@@ -6,6 +6,8 @@ const send = document.getElementById('send')
 const host = document.querySelector('.composer-inner')
 if (input && host && send) {
   const tools = mountInputTools(host, input, {
+    actionsHost: host.querySelector('.composer-tools'),
+    inlineInput: false,
     isDisabled: () => send.disabled,
     onBusyChange: busy => { input.dataset.recognitionBusy = String(busy) },
     onImageSelected: file => {
@@ -13,7 +15,7 @@ if (input && host && send) {
       if (window.aiPendingImagePreview) URL.revokeObjectURL(window.aiPendingImagePreview)
       window.aiPendingImagePreview = URL.createObjectURL(file)
       let preview = host.querySelector('.image-attachment')
-      if (!preview) { preview = document.createElement('div'); preview.className = 'image-attachment'; host.append(preview) }
+      if (!preview) { preview = document.createElement('div'); preview.className = 'image-attachment'; host.querySelector('.composer-toolbar').before(preview) }
       const image = document.createElement('img')
       image.src = window.aiPendingImagePreview
       image.alt = '待发送图片'

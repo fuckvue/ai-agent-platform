@@ -69,6 +69,15 @@ class TenantApprovalIntegrationTest {
         doReturn(Optional.of(tool)).when(governor).findToolForApproval("write_test");
     }
 
+    @Autowired com.kawa.ai.governance.EvalRunSchemaInitializer evalRunSchemaInitializer;
+
+    @Test void evaluationHistorySchemaIsCreatedWhenSqlInitializationIsDisabled() {
+        jdbc.execute("DROP TABLE ai_eval_run");
+        evalRunSchemaInitializer.afterPropertiesSet();
+        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM INFORMATION_SCHEMA.TABLES"
+                + " WHERE LOWER(TABLE_NAME)='ai_eval_run'", Integer.class));
+    }
+
     @Test void dashboardSummaryClampsWindowAndReturnsAllCenters() throws Exception {
         mvc.perform(get("/ai/dashboard/summary").param("hours", "999"))
                 .andExpect(status().isOk())

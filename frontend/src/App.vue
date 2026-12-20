@@ -2,6 +2,57 @@
 import { computed, nextTick, onMounted, onBeforeUnmount, ref, watch } from 'vue'
 import { mountInputTools } from './input-tools.js'
 import './input-tools.css'
+import Dashboard from './dashboard/Dashboard.vue'
+import KnowledgeBase from './views/KnowledgeBase.vue'
+import ToolStats from './views/ToolStats.vue'
+import { requestJson } from './api.js'
+
+const views = [
+  { id: 'chat', label: '智能体对话', icon: '◈' },
+  { id: 'dashboard', label: '中台观测', icon: '▦' },
+  { id: 'knowledge', label: '知识库', icon: '▤' },
+  { id: 'stats', label: '工具统计', icon: '▥' }
+]
+const viewComponents = { dashboard: Dashboard, knowledge: KnowledgeBase, stats: ToolStats }
+const activeView = ref('chat')
+const dashboardAccess = ref(false)
+const permissionMessage = ref('')
+const currentView = computed(() => views.find(view => view.id === activeView.value))
+const tenant = ref(localStorage.getItem('ai_tenant') || 'default')
+const tenants = ref([{ tenantId: tenant.value, name: tenant.value }])
+const busyViews = ref({})
+const managementBusy = computed(() => Object.values(busyViews.value).some(Boolean))
+function setManagementBusy({ view, busy }) {
+  busyViews.value[view] = busy
+}
+
+function syncView() {
+  const id = location.hash.slice(1) || (location.pathname.endsWith('/dashboard.html') ? 'dashboard' : 'chat')
+  if (id === 'dashboard' && !dashboardAccess.value) {
+    activeView.value = 'chat'
+    permissionMessage.value = '中台观测仅对管理员和运营人员开放。'
+  } else {
+    activeView.value = views.some(view => view.id === id) ? id : 'chat'
+    if (activeView.value === 'dashboard') permissionMessage.value = ''
+  }
+  document.title = currentView.value.label + ' · Agent Studio'
+}
+
+function newChat() {
+  if (sending.value || recognitionBusy.value) return
+  for (const message of messages.value) if (message.imagePreview) URL.revokeObjectURL(message.imagePreview)
+  messages.value = []
+  location.hash = 'chat'
+}
+
+function changeTenant() {
+  localStorage.setItem('ai_tenant', tenant.value)
+  newChat()
+  removeSelectedImage()
+  prompt.value = ''
+}
+
+syncView()
 
 const sessionId = localStorage.getItem('ai-session-id') || crypto.randomUUID()
 localStorage.setItem('ai-session-id', sessionId)
@@ -14,21 +65,48 @@ const conversation = ref(null)
 const recognitionBusy = ref(false)
 const inputElement = ref(null)
 const inputToolsHost = ref(null)
+const composerToolsHost = ref(null)
 let inputTools
 const canSend = computed(() => (prompt.value.trim().length > 0 || Boolean(selectedImage.value)) && !sending.value && !recognitionBusy.value)
-onMounted(() => {
+onMounted(async () => {
+  window.addEventListener('hashchange', syncView)
   inputTools = mountInputTools(inputToolsHost.value, inputElement.value, {
+    actionsHost: composerToolsHost.value,
+    inlineInput: false,
     isDisabled: () => sending.value,
     onBusyChange: busy => { recognitionBusy.value = busy },
     onImageSelected: file => { removeSelectedImage(); selectedImage.value = { file, preview: URL.createObjectURL(file) } }
   })
+  try {
+    const profile = await requestJson('/ai/auth/me')
+    dashboardAccess.value = profile.role === 'admin' || profile.role === 'operator'
+  } catch { dashboardAccess.value = false }
+  syncView()
+  try {
+    const result = await requestJson('/ai/tenants')
+    const available = result.tenants
+    if (Array.isArray(available) && available.length) {
+      tenants.value = available
+      if (!available.some(item => item.tenantId === tenant.value)) {
+        tenant.value = available[0].tenantId
+        changeTenant()
+      }
+    }
+  } catch { /* 保留当前租户，具体页面显示接口错误。 */ }
 })
 watch(sending, () => inputTools?.refresh())
 onBeforeUnmount(() => {
+  window.removeEventListener('hashchange', syncView)
   inputTools?.destroy()
   for (const message of messages.value) if (message.imagePreview) URL.revokeObjectURL(message.imagePreview)
   if (selectedImage.value) URL.revokeObjectURL(selectedImage.value.preview)
 })
+
+function onPromptEnter(event) {
+  if (event.shiftKey || event.isComposing || event.keyCode === 229) return
+  event.preventDefault()
+  sendMessage()
+}
 
 function removeSelectedImage() {
   if (selectedImage.value) URL.revokeObjectURL(selectedImage.value.preview)
@@ -101,18 +179,29 @@ async function sendMessage(text = prompt.value) {
 <template>
   <main class="shell">
     <aside class="rail">
-      <a class="brand" href="/ui/" aria-label="AI Agent 首页"><span class="brand-mark">A</span><span>Agent Studio</span></a>
-      <button class="new-chat" @click="messages = []"><span>＋</span> 新建对话</button>
+      <a class="brand" href="#chat" aria-label="AI Agent 首页"><span class="brand-mark">A</span><span>Agent Studio</span></a>
+      <button class="new-chat" :disabled="sending || recognitionBusy" @click="newChat"><span>＋</span> 新建对话</button>
       <div class="rail-label">工作空间</div>
-      <button class="nav-item active"><span class="nav-icon">◈</span> 智能体对话</button>
-      <a class="nav-item" href="/ui/dashboard.html"><span class="nav-icon">▦</span> 中台观测</a>
-      <a class="nav-item" href="/ai/kb.html"><span class="nav-icon">▤</span> 知识库</a>
-      <a class="nav-item" href="/ai/stats.html"><span class="nav-icon">▥</span> 工具统计</a>
-      <div class="rail-bottom"><span class="status-dot"></span><span>Java 服务就绪</span><span class="version">v1.0</span></div>
+      <nav aria-label="工作空间导航">
+        <a v-for="view in views.filter(item => item.id !== 'dashboard' || dashboardAccess)" :key="view.id" class="nav-item" :class="{ active: activeView === view.id }"
+          :href="'#' + view.id" :aria-current="activeView === view.id ? 'page' : undefined" :title="view.label">
+          <span class="nav-icon" aria-hidden="true">{{ view.icon }}</span><span class="nav-label">{{ view.label }}</span>
+        </a>
+      </nav>
+      <div class="rail-bottom"><span>Spring AI · LangGraph</span><span class="version">v1.0</span></div>
     </aside>
 
     <section class="workspace">
-      <header class="topbar"><div><span class="crumb">工作空间</span><span class="slash">/</span><strong>智能体对话</strong></div><div class="engine"><span class="status-dot"></span> OTA 运维助手 <span class="chevron">⌄</span></div></header>
+      <header class="topbar">
+        <div class="breadcrumb"><span class="crumb">工作空间</span><span class="slash">/</span><strong>{{ currentView.label }}</strong></div>
+        <label class="tenant-switch">租户
+          <select v-model="tenant" aria-label="当前租户" :disabled="tenants.length < 2 || sending || recognitionBusy || managementBusy" @change="changeTenant">
+            <option v-for="item in tenants" :key="item.tenantId" :value="item.tenantId">{{ item.name || item.tenantId }}</option>
+          </select>
+        </label>
+      </header>
+      <div v-show="activeView === 'chat'" class="chat-view">
+      <div v-if="permissionMessage" class="ui-alert access-notice" role="status">{{ permissionMessage }}</div>
       <section ref="conversation" class="conversation" :class="{ empty: messages.length === 0 }">
         <div v-if="messages.length === 0" class="welcome">
           <div class="welcome-icon">✳</div>
@@ -133,9 +222,38 @@ async function sendMessage(text = prompt.value) {
         </div>
       </section>
       <footer class="composer-wrap">
-        <form class="composer" @submit.prevent="sendMessage()"><div ref="inputToolsHost"></div><div v-if="selectedImage" class="image-attachment"><img :src="selectedImage.preview" alt="待发送图片"><span>图片将发送给视觉模型</span><button type="button" aria-label="移除图片" @click="removeSelectedImage">×</button></div><textarea ref="inputElement" v-model="prompt" :disabled="sending" rows="1" placeholder="描述你的问题，或输入 / 查看命令" @keydown.enter.exact="event => { if (!event.isComposing) { event.preventDefault(); sendMessage() } }"></textarea><div class="composer-actions"><div class="composer-hints"><span class="sparkle">✳</span><span>AI 生成内容请核对重要信息</span><label class="web-toggle"><input v-model="webSearch" type="checkbox"><span>联网搜索</span></label></div><button class="send" type="submit" :disabled="!canSend" aria-label="发送消息">↑</button></div></form>
-        <div class="footnote">Powered by Spring AI <span>·</span> LangGraph orchestration</div>
+        <form class="composer" @submit.prevent="sendMessage()">
+          <div class="composer-input-host">
+            <textarea ref="inputElement" v-model="prompt" rows="3" aria-label="消息" placeholder="给 Agent 发送消息"
+              :readonly="sending || recognitionBusy"
+              @keydown.enter="onPromptEnter"></textarea>
+            <div ref="inputToolsHost"></div>
+          </div>
+          <div v-if="selectedImage" class="image-attachment">
+            <img :src="selectedImage.preview" alt="待发送图片">
+            <span>图片将发送给视觉模型</span>
+            <button type="button" aria-label="移除图片" @click="removeSelectedImage">×</button>
+          </div>
+          <div class="composer-toolbar">
+            <label class="web-toggle" :class="{ enabled: webSearch }">
+              <input v-model="webSearch" type="checkbox" aria-label="联网搜索">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a15 15 0 0 1 0 18M12 3a15 15 0 0 0 0 18"/></svg>
+              <span>联网搜索</span>
+            </label>
+            <div ref="composerToolsHost" class="composer-tools"></div>
+            <button class="send" type="submit" :disabled="!canSend" aria-label="发送消息" title="发送消息">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5m-7 7 7-7 7 7"/></svg>
+            </button>
+          </div>
+        </form>
+        <div class="footnote">内容由 AI 生成，请核对重要信息</div>
       </footer>
+      </div>
+      <section v-show="activeView !== 'chat'" class="management-view" aria-label="管理工作区">
+        <KeepAlive :key="tenant">
+          <component :is="viewComponents[activeView]" v-if="activeView !== 'chat'" :tenant="tenant" @busy="setManagementBusy" />
+        </KeepAlive>
+      </section>
     </section>
   </main>
 </template>
